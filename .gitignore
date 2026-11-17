@@ -1,0 +1,34 @@
+# --- Data ---
+# Raw dataset: large and re-downloadable (see README).
+# data/splits/ stays tracked so everyone uses the exact same split.
+data/raw/
+
+# --- Environment ---
+.venv/
+venv/
+.env
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- Tools ---
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Training artifacts (coming with the training step) ---
+# Model checkpoints are large binaries.
+*.pth
+*.pt
+checkpoints/
+# Experiment logs.
+runs/
+wandb/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
