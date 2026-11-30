@@ -33,3 +33,10 @@ NUM_WORKERS = 2
 # if we switch to a pretrained encoder.
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
+
+# --- Model ---
+# Channels of the first U-Net block; every deeper level doubles it
+# (64 -> 128 -> 256 -> 512 -> 1024). 64 matches the original paper (31M
+# parameters). 32 has ~4x fewer (7.8M): faster, and less prone to memorizing
+# the 800 training images. Worth comparing both later.
+BASE_CHANNELS = 64
