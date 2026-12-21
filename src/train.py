@@ -4,16 +4,42 @@ Run: python src/train.py             (NUM_EPOCHS from config.py)
      python src/train.py --epochs 3  (a quick try)
 """
 
+import random
 import time
 from pathlib import Path
 
+import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from config import CHECKPOINTS_DIR, LEARNING_RATE, NUM_EPOCHS, ROOT, USE_BF16
+from config import (
+    CHECKPOINTS_DIR,
+    LEARNING_RATE,
+    LR_FACTOR,
+    LR_PATIENCE,
+    MIN_LR,
+    NUM_EPOCHS,
+    ROOT,
+    SEED,
+    USE_BF16,
+)
 from metrics import dice_score, iou_score
+
+
+def seed_everything(seed: int) -> None:
+    """Seed every random number generator the training uses.
+
+    Covers model initialization and dropout (torch, also on the GPU), the
+    shuffling of the train set (torch), worker and augmentation seeds
+    (derived from torch, see dataset.seed_worker_augmentations), and any
+    Python or NumPy randomness. GPU kernels can still differ in the last
+    digits between runs, so two runs match closely, not bit for bit.
+    """
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)  # also seeds every GPU
 
 
 def train_step(
@@ -148,6 +174,7 @@ def fit(
     device: torch.device,
     num_epochs: int,
     checkpoint_path: Path,
+    scheduler: torch.optim.lr_scheduler.ReduceLROnPlateau | None = None,
     use_bf16: bool = USE_BF16,
 ) -> list[dict[str, float]]:
     """Train for num_epochs, scoring on val after each one.
@@ -156,7 +183,10 @@ def fit(
     checkpoint_path. Later epochs can be worse than earlier ones (the model
     starts memorizing the train images), so "best" matters more than "last".
 
-    Returns one dict per epoch: epoch, train_loss, val_loss, val_dice,
+    If a scheduler is given, it is told the val mDice after every epoch and
+    lowers the learning rate when that stops improving.
+
+    Returns one dict per epoch: epoch, lr, train_loss, val_loss, val_dice,
     val_iou, seconds. Used later to plot the training curves.
     """
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,10 +195,14 @@ def fit(
     width = len(str(num_epochs))  # so that "epoch  7/50" lines up with "epoch 10/50"
 
     for epoch in range(1, num_epochs + 1):
+        lr = optimizer.param_groups[0]["lr"]  # the rate used during this epoch
         start = time.perf_counter()
         train_loss = train_one_epoch(model, train_loader, loss_fn, optimizer, device, use_bf16)
         val = evaluate(model, val_loader, loss_fn, device, use_bf16)
         seconds = time.perf_counter() - start
+
+        if scheduler is not None:
+            scheduler.step(val["dice"])
 
         is_best = val["dice"] > best_dice
         if is_best:
@@ -188,13 +222,14 @@ def fit(
 
         history.append({
             "epoch": epoch,
+            "lr": lr,
             "train_loss": train_loss,
             "val_loss": val["loss"],
             "val_dice": val["dice"],
             "val_iou": val["iou"],
             "seconds": seconds,
         })
-        print(f"epoch {epoch:>{width}}/{num_epochs} | train loss {train_loss:.4f} | "
+        print(f"epoch {epoch:>{width}}/{num_epochs} | lr {lr:.1e} | train loss {train_loss:.4f} | "
               f"val loss {val['loss']:.4f} | mDice {val['dice']:.4f} | mIoU {val['iou']:.4f} | "
               f"{seconds:4.1f} s" + (" | best, saved" if is_best else ""))
 
@@ -213,22 +248,26 @@ def main() -> None:
                         help=f"number of epochs (default: {NUM_EPOCHS} from config.py)")
     args = parser.parse_args()
 
-    torch.manual_seed(0)
+    seed_everything(SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train_loader = get_dataloader("train")
     val_loader = get_dataloader("val")
     checkpoint_path = CHECKPOINTS_DIR / "best.pt"
     print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
           f"train {len(train_loader.dataset)}, val {len(val_loader.dataset)} images | "
-          f"{args.epochs} epochs | lr {LEARNING_RATE:.0e}")
+          f"{args.epochs} epochs | seed {SEED}")
 
     model = UNet().to(device)
     loss_fn = BCEDiceLoss()
     # Adam gets the list of parameters it is allowed to change.
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
+    # mode="max": a higher val mDice is better (for a loss it would be "min").
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode="max", factor=LR_FACTOR, patience=LR_PATIENCE, min_lr=MIN_LR
+    )
 
     history = fit(model, train_loader, val_loader, loss_fn, optimizer, device,
-                  args.epochs, checkpoint_path)
+                  args.epochs, checkpoint_path, scheduler)
 
     best = max(history, key=lambda h: h["val_dice"])
     total_minutes = sum(h["seconds"] for h in history) / 60

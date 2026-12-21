@@ -135,7 +135,8 @@ def test_fit_logs_every_epoch_and_saves_the_best(tmp_path):
                   torch.device("cpu"), num_epochs=3, checkpoint_path=checkpoint_path)
 
     assert [h["epoch"] for h in history] == [1, 2, 3]
-    assert set(history[0]) == {"epoch", "train_loss", "val_loss", "val_dice", "val_iou", "seconds"}
+    assert set(history[0]) == {"epoch", "lr", "train_loss", "val_loss", "val_dice",
+                                "val_iou", "seconds"}
 
     # The file holds the epoch with the highest val Dice (the first one on ties).
     checkpoint = torch.load(checkpoint_path)
@@ -145,3 +146,52 @@ def test_fit_logs_every_epoch_and_saves_the_best(tmp_path):
 
     # The saved weights load into a fresh model of the same shape.
     UNet(base_channels=8).load_state_dict(checkpoint["model_state"])
+
+
+class FrozenOracle(OracleModel):
+    """OracleModel with one parameter that never affects the output.
+
+    Its val Dice is the same every epoch, i.e. a model that stopped improving.
+    The parameter is only there because an optimizer needs something to hold.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.unused = nn.Parameter(torch.zeros(1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return super().forward(x) + 0 * self.unused
+
+
+def test_scheduler_halves_lr_when_dice_stops_improving(tmp_path):
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from train import fit
+
+    masks = (torch.rand(4, 1, 16, 16) > 0.5).float()
+    images = (masks * 2 - 1).repeat(1, 3, 1, 1)
+    loader = DataLoader(TensorDataset(images, masks), batch_size=2)
+    model = FrozenOracle()
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode="max", factor=0.5, patience=0
+    )
+
+    history = fit(model, loader, loader, BCEDiceLoss(), optimizer, torch.device("cpu"),
+                  num_epochs=3, checkpoint_path=tmp_path / "best.pt", scheduler=scheduler)
+
+    # Epoch 1 sets the best Dice. Epochs 2 and 3 do not beat it; with
+    # patience=0 each of them halves the rate for the epoch after it.
+    assert [h["lr"] for h in history] == pytest.approx([1e-3, 1e-3, 5e-4])
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(2.5e-4)
+
+
+def test_seed_everything_makes_models_identical():
+    from train import seed_everything
+
+    seed_everything(123)
+    first = UNet(base_channels=8)
+    seed_everything(123)
+    second = UNet(base_channels=8)
+    for a, b in zip(first.parameters(), second.parameters()):
+        assert torch.equal(a, b)

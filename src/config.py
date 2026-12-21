@@ -60,3 +60,10 @@ USE_BF16 = True
 # 50 epochs is ~20 minutes. Only the best epoch by val mDice is kept,
 # so training longer than needed costs time, not quality.
 NUM_EPOCHS = 50
+
+# Learning-rate scheduler (ReduceLROnPlateau): when val mDice has not
+# improved for LR_PATIENCE epochs in a row, multiply the learning rate by
+# LR_FACTOR (1e-3 -> 5e-4 -> 2.5e-4 ...), never going below MIN_LR.
+LR_PATIENCE = 5
+LR_FACTOR = 0.5
+MIN_LR = 1e-6
