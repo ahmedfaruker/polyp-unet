@@ -6,14 +6,20 @@ draws the worst and the median predictions.
 Uses val on purpose, not test. What we see here decides what we improve next,
 and a split that influenced our decisions can no longer give an honest score.
 
-Run: python src/analyze_errors.py
+Run: python scripts/analyze_errors.py --name baseline
 """
 
+import argparse
 import csv
+import sys
+from pathlib import Path
 
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
+
+# The project's modules live in src/; make them importable from here.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from config import CHECKPOINTS_DIR, OUTPUTS_DIR, ROOT, USE_BF16
 from dataset import get_dataloader
@@ -73,8 +79,17 @@ def print_group(label: str, rows: list[dict]) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Error analysis of a trained run on val.")
+    parser.add_argument("--name", required=True, help="run to analyze: checkpoints/<name>.pt")
+    args = parser.parse_args()
+    checkpoint_path = CHECKPOINTS_DIR / f"{args.name}.pt"
+    if not checkpoint_path.exists():
+        raise SystemExit(f"No checkpoint {checkpoint_path.relative_to(ROOT)}: train it first with "
+                         f"python scripts/train.py --name {args.name}")
+    run_dir = OUTPUTS_DIR / args.name
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    checkpoint = torch.load(CHECKPOINTS_DIR / "best.pt", map_location=device)
+    checkpoint = torch.load(checkpoint_path, map_location=device)
     model = UNet().to(device)
     model.load_state_dict(checkpoint["model_state"])
 
@@ -110,8 +125,8 @@ def main() -> None:
         print(f"{r['id']:<28} {r['dice']:>5.2f} {r['precision']:>5.2f} {r['recall']:>6.2f} "
               f"{r['true_pct']:>7.1f} {r['pred_pct']:>7.1f}")
 
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    csv_path = OUTPUTS_DIR / "val_scores.csv"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = run_dir / "val_scores.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=[k for k in rows[0] if k != "index"],
                                 extrasaction="ignore")
@@ -125,7 +140,7 @@ def main() -> None:
                          ("median", by_dice[middle:middle + N_SHOWN])]:
         index = [r["index"] for r in chosen]
         titles = [f"Dice {r['dice']:.2f} | polyp {r['true_pct']:.1f}%" for r in chosen]
-        path = OUTPUTS_DIR / f"val_{name}.png"
+        path = run_dir / f"val_{name}.png"
         save_error_grid(images[index], masks[index], preds[index], titles, path)
         print(f"saved {path.relative_to(ROOT)}")
     print(f"saved {csv_path.relative_to(ROOT)} (all {len(rows)} images, worst first)")

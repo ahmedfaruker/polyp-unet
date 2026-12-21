@@ -1,4 +1,4 @@
 [tool.pytest.ini_options]
-# Let tests import modules from src/ (e.g. `from metrics import dice_score`).
-pythonpath = ["src"]
+# Let tests import modules from src/ and scripts/ (e.g. `from metrics import dice_score`).
+pythonpath = ["src", "scripts"]
 testpaths = ["tests"]

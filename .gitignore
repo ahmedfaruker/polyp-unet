@@ -17,11 +17,13 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 
-# --- Training artifacts (coming with the training step) ---
+# --- Training artifacts ---
 # Model checkpoints are large binaries.
 *.pth
 *.pt
 checkpoints/
+# Quick tries: python scripts/train.py --name try --epochs 3
+outputs/try/
 # Experiment logs.
 runs/
 wandb/

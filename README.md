@@ -3,12 +3,35 @@
 Polyp segmentation in colonoscopy images with a U-Net, trained on the
 [Kvasir-SEG](https://datasets.simula.no/kvasir-seg/) dataset.
 
-**Status:** the data pipeline, evaluation metrics and the U-Net model are
-done and tested. The training loop is next.
+**Status:** the first full training run (the baseline) is done and its errors
+are analyzed. Next: experiments to improve it, then a single final score on
+the test split.
 
-![Augmented training batch with ground-truth masks](outputs/batch_overlay.png)
+## Results
 
-*An augmented training batch: each image next to its ground-truth mask (green).*
+| Run | Val mDice | Val mIoU | Training |
+|-----|----------:|---------:|----------|
+| baseline (U-Net from scratch) | 0.811 | 0.719 | 50 epochs, 19 min on an RTX 3060 Laptop |
+
+These are validation scores, and the best epoch was picked on the same images,
+so they are slightly optimistic. The test split has not been used yet.
+
+![Training curves of the baseline](outputs/baseline/training_curves.png)
+
+**Where the baseline fails.** Large polyps are the main weakness: the model
+finds a part of them and calls the rest background (high precision, low
+recall).
+
+| Polyp size (% of image) | Images | mDice | Precision | Recall |
+|-------------------------|-------:|------:|----------:|-------:|
+| small (0.7–10.0%)   | 33 | 0.806 | 0.795 | 0.863 |
+| medium (10.1–21.8%) | 34 | 0.885 | 0.901 | 0.884 |
+| large (22.4–71.7%)  | 33 | 0.738 | 0.973 | 0.650 |
+
+![The 12 worst validation images](outputs/baseline/val_worst.png)
+
+*The 12 worst validation images. Green: found, blue: missed, yellow: false
+alarm. [Typical predictions](outputs/baseline/val_median.png) look much better.*
 
 ## Dataset
 
@@ -33,8 +56,14 @@ Requires Python 3.12.
 python -m venv .venv
 # Windows (PowerShell): .venv\Scripts\Activate.ps1
 # Linux/macOS:          source .venv/bin/activate
+# Windows with an NVIDIA GPU: install the CUDA build of PyTorch first
+# (plain pip would install the CPU-only one):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu126
 pip install -r requirements.txt
 ```
+
+Training also runs on the CPU, but too slowly to be practical. With the
+default settings it needs about 2.3 GB of GPU memory.
 
 Download the dataset and extract it into `data/raw/`:
 
@@ -52,12 +81,25 @@ Run everything from the project root, with the virtual environment active.
 
 | Command | What it does |
 |---------|--------------|
-| `python src/make_splits.py` | Regenerates the split files (same result every time) |
-| `python src/dataset.py` | Loads one batch per split and prints shapes and value ranges |
+| `python scripts/train.py --name baseline` | Trains for 50 epochs and keeps the best one by val mDice in `checkpoints/baseline.pt`; history and curves go to `outputs/baseline/` |
+| `python scripts/train.py --name try --epochs 3` | A quick try, about 1 minute |
+| `python scripts/analyze_errors.py --name baseline` | Scores every val image, groups them by polyp size and draws the worst ones |
+| `python scripts/overfit_batch.py` | Sanity check: the model must be able to memorize one batch |
+| `python scripts/measure_memory.py` | GPU memory and speed per batch size, fp32 vs bf16 |
+| `python scripts/make_splits.py` | Regenerates the split files (same result every time) |
+| `python -m pytest -v` | Runs the tests |
+
+`--name` identifies a run. Training again with the same name overwrites it.
+
+Most modules in `src/` can also be run directly as quick checks:
+
+| Command | What it does |
+|---------|--------------|
+| `python src/dataset.py` | Loads one batch per split and prints shapes and value ranges; checks the augmentation randomness |
 | `python src/metrics.py` | Computes Dice and IoU on small hand-checked examples |
+| `python src/losses.py` | Computes the losses on small hand-checked examples |
 | `python src/viz.py` | Saves an augmented training batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Runs the U-Net on a real batch (on the GPU if available) and prints shapes, GPU memory and parameter counts |
-| `python -m pytest -v` | Runs the metric and model tests |
 
 ## Project structure
 
@@ -66,18 +108,24 @@ polyp-unet/
 ├── data/
 │   ├── raw/              # Kvasir-SEG (not tracked, see Setup)
 │   └── splits/           # train.txt, val.txt, test.txt: image IDs
-├── src/
-│   ├── config.py         # paths, seed, image size, batch size, ...
-│   ├── make_splits.py    # creates the fixed-seed split
+├── src/                  # modules, imported by the scripts and tests
+│   ├── config.py         # paths, seed, image size, batch size, learning rate, ...
 │   ├── transforms.py     # augmentation (train) and preprocessing (val/test)
 │   ├── dataset.py        # PyTorch Dataset and DataLoader
 │   ├── metrics.py        # Dice and IoU
+│   ├── losses.py         # soft Dice and BCE + Dice
 │   ├── model.py          # U-Net, written from scratch
-│   └── viz.py            # mask overlays
+│   ├── training.py       # training step, epoch, evaluation, full loop
+│   └── viz.py            # mask overlays, error maps, training curves
+├── scripts/              # programs to run
+│   ├── make_splits.py
+│   ├── train.py
+│   ├── analyze_errors.py
+│   ├── overfit_batch.py
+│   └── measure_memory.py
 ├── tests/
-│   ├── test_metrics.py
-│   └── test_model.py
-├── outputs/              # generated figures
+├── checkpoints/          # model weights, <run name>.pt (not tracked)
+├── outputs/              # figures and scores, one folder per run
 ├── pyproject.toml        # pytest configuration
 └── requirements.txt
 ```
@@ -90,7 +138,7 @@ polyp-unet/
   transform (±10% scale, ±15° rotation, ±5% shift) and brightness/contrast
   jitter. Hue is left untouched because tissue color carries diagnostic
   information. Geometric transforms are applied to the image and the mask
-  together.
+  together ([example batch](outputs/batch_overlay.png)).
 - **Masks.** The masks are stored as JPGs, so compression leaves values
   between 0 and 255. They are thresholded at 127 to {0, 1} *before*
   augmentation. Masks are resized with nearest-neighbor interpolation, so
@@ -99,8 +147,18 @@ polyp-unet/
   the batch (mDice / mIoU, as in the polyp segmentation literature). Pooling
   all pixels instead would let large polyps hide errors on small ones. An
   image where both the prediction and the ground truth are empty scores 1.0.
-- **Class imbalance.** In some images the polyp covers only about 3–4% of the
-  pixels. This is why a Dice-based loss term is planned for training.
+- **Loss.** BCE + soft Dice. In some images the polyp covers only a few
+  percent of the pixels, so BCE alone can score well by predicting mostly
+  background; the Dice term looks at the overlap itself.
+- **Training.** Adam with learning rate 1e-3 and batch size 8. The rate is
+  halved when val mDice has not improved for more than 5 epochs. The epoch
+  with the best val mDice is kept.
+- **Mixed precision.** On the GPU the forward pass runs in bf16, which is
+  1.75× faster than fp32 and needs about 40% less memory.
+- **Reproducibility.** Seed 42 covers initialization, shuffling and
+  augmentation. Albumentations keeps its own random state, so every DataLoader
+  worker is seeded separately; otherwise all workers would apply the same
+  augmentations.
 - **Model.** A U-Net written from scratch, following the original paper:
   four downsampling steps (max pooling + two 3×3 conv/BatchNorm/ReLU) and
   four upsampling steps (transposed conv + skip connection + two 3×3 convs),
@@ -117,5 +175,8 @@ polyp-unet/
 - [x] Dataset, DataLoader and augmentation
 - [x] Dice and IoU with unit tests
 - [x] U-Net model with unit tests
-- [ ] Training loop (BCE + Dice loss)
-- [ ] Evaluation on the test split and prediction visualizations
+- [x] Training loop (BCE + Dice loss) and baseline run
+- [x] Error analysis on the validation split
+- [ ] Experiment: stronger zoom augmentation, aimed at the large polyps
+- [ ] Comparison with a pretrained encoder
+- [ ] Final evaluation on the test split

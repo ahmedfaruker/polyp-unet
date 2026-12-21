@@ -5,18 +5,23 @@ optimizer must drive the loss toward 0 and the Dice toward 1. If they do not,
 there is a bug (wrong mask scale, missing zero_grad, frozen layers, ...),
 and a long training run would only hide it.
 
-Run: python src/overfit_batch.py
+Run: python scripts/overfit_batch.py
 """
 
+import sys
 import time
+from pathlib import Path
 
 import torch
+
+# The project's modules live in src/; make them importable from here.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from dataset import get_dataloader
 from losses import BCEDiceLoss
 from metrics import dice_score
 from model import UNet
-from train import train_step
+from training import train_step
 
 NUM_STEPS = 300
 LOG_EVERY = 25

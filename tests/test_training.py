@@ -5,10 +5,11 @@ import math
 import pytest
 import torch
 from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
 
 from losses import BCEDiceLoss
 from model import UNet
-from train import train_step
+from training import evaluate, fit, seed_everything, train_one_epoch, train_step
 
 
 def make_setup():
@@ -63,10 +64,6 @@ def test_bf16_step_on_gpu_learns():
 
 def test_train_one_epoch_returns_mean_loss_and_learns():
     # A tiny fixed dataset: 4 images, batches of 2 -> 2 steps per epoch.
-    from torch.utils.data import DataLoader, TensorDataset
-
-    from train import train_one_epoch
-
     model, images, masks, optimizer = make_setup()
     images, masks = torch.cat([images, images]), torch.cat([masks, masks])
     loader = DataLoader(TensorDataset(images, masks), batch_size=2)
@@ -86,10 +83,6 @@ class OracleModel(nn.Module):
 
 
 def test_evaluate_weights_scores_by_image_not_by_batch():
-    from torch.utils.data import DataLoader, TensorDataset
-
-    from train import evaluate
-
     # 5 images in batches of 2, 2, 1. Images 0-3 predict the mask exactly
     # (Dice 1), image 4 predicts its inverse (Dice 0).
     masks = (torch.rand(5, 1, 16, 16) > 0.5).float()
@@ -107,10 +100,6 @@ def test_evaluate_weights_scores_by_image_not_by_batch():
 
 
 def test_evaluate_does_not_train():
-    from torch.utils.data import DataLoader, TensorDataset
-
-    from train import evaluate
-
     model, images, masks, _ = make_setup()
     before = [p.detach().clone() for p in model.parameters()]
     loader = DataLoader(TensorDataset(images, masks), batch_size=2)
@@ -123,10 +112,6 @@ def test_evaluate_does_not_train():
 
 
 def test_fit_logs_every_epoch_and_saves_the_best(tmp_path):
-    from torch.utils.data import DataLoader, TensorDataset
-
-    from train import fit
-
     model, images, masks, optimizer = make_setup()
     loader = DataLoader(TensorDataset(images, masks), batch_size=2)
     checkpoint_path = tmp_path / "sub" / "best.pt"  # folder is created by fit
@@ -164,10 +149,6 @@ class FrozenOracle(OracleModel):
 
 
 def test_scheduler_halves_lr_when_dice_stops_improving(tmp_path):
-    from torch.utils.data import DataLoader, TensorDataset
-
-    from train import fit
-
     masks = (torch.rand(4, 1, 16, 16) > 0.5).float()
     images = (masks * 2 - 1).repeat(1, 3, 1, 1)
     loader = DataLoader(TensorDataset(images, masks), batch_size=2)
@@ -187,8 +168,6 @@ def test_scheduler_halves_lr_when_dice_stops_improving(tmp_path):
 
 
 def test_seed_everything_makes_models_identical():
-    from train import seed_everything
-
     seed_everything(123)
     first = UNet(base_channels=8)
     seed_everything(123)

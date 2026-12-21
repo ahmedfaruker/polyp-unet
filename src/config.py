@@ -1,4 +1,4 @@
-"""Project-wide constants: paths, split settings and preprocessing."""
+"""Project-wide constants: paths, split, preprocessing, model and training settings."""
 
 from pathlib import Path
 

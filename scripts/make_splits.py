@@ -1,10 +1,15 @@
 """Create fixed-seed train/val/test split files for Kvasir-SEG.
 
 Usage (from the project root):
-    python src/make_splits.py
+    python scripts/make_splits.py
 """
 
 import random
+import sys
+from pathlib import Path
+
+# The project's modules live in src/; make them importable from here.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from config import IMAGES_DIR, MASKS_DIR, SEED, SPLITS_DIR, TRAIN_RATIO, VAL_RATIO
 

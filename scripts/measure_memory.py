@@ -2,18 +2,23 @@
 
 Used once to choose BATCH_SIZE; re-run after changing the model or IMAGE_SIZE.
 
-Run: python src/measure_memory.py
+Run: python scripts/measure_memory.py
 """
 
+import sys
 import time
+from pathlib import Path
 
 import torch
+
+# The project's modules live in src/; make them importable from here.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from config import BASE_CHANNELS, IMAGE_SIZE, LEARNING_RATE
 from dataset import get_dataloader
 from losses import BCEDiceLoss
 from model import UNet
-from train import train_step
+from training import train_step
 
 BATCH_SIZES = (8, 16)
 WARMUP_STEPS = 3  # the first steps are slow (CUDA setup), not timed

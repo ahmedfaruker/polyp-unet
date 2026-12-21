@@ -1,10 +1,8 @@
-"""Training the U-Net: one step, one epoch, evaluation, and the full loop.
+"""Training building blocks: one step, one epoch, evaluation, and the full loop.
 
-Run: python src/train.py             (NUM_EPOCHS from config.py)
-     python src/train.py --epochs 3  (a quick try)
+The script that uses them for a real training run is scripts/train.py.
 """
 
-import json
 import random
 import time
 from pathlib import Path
@@ -15,18 +13,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from config import (
-    CHECKPOINTS_DIR,
-    LEARNING_RATE,
-    LR_FACTOR,
-    LR_PATIENCE,
-    MIN_LR,
-    NUM_EPOCHS,
-    OUTPUTS_DIR,
-    ROOT,
-    SEED,
-    USE_BF16,
-)
+from config import USE_BF16
 from metrics import dice_score, iou_score
 
 
@@ -236,63 +223,3 @@ def fit(
               f"{seconds:4.1f} s" + (" | best, saved" if is_best else ""))
 
     return history
-
-
-def main() -> None:
-    import argparse
-
-    from dataset import get_dataloader
-    from losses import BCEDiceLoss
-    from model import UNet
-    from viz import plot_history
-
-    parser = argparse.ArgumentParser(description="Train the U-Net on Kvasir-SEG.")
-    parser.add_argument("--epochs", type=int, default=NUM_EPOCHS,
-                        help=f"number of epochs (default: {NUM_EPOCHS} from config.py)")
-    args = parser.parse_args()
-
-    seed_everything(SEED)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    train_loader = get_dataloader("train")
-    val_loader = get_dataloader("val")
-    checkpoint_path = CHECKPOINTS_DIR / "best.pt"
-    print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
-          f"train {len(train_loader.dataset)}, val {len(val_loader.dataset)} images | "
-          f"{args.epochs} epochs | seed {SEED}")
-
-    model = UNet().to(device)
-    loss_fn = BCEDiceLoss()
-    # Adam gets the list of parameters it is allowed to change.
-    optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
-    # mode="max": a higher val mDice is better (for a loss it would be "min").
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="max", factor=LR_FACTOR, patience=LR_PATIENCE, min_lr=MIN_LR
-    )
-
-    history = fit(model, train_loader, val_loader, loss_fn, optimizer, device,
-                  args.epochs, checkpoint_path, scheduler)
-
-    # Keep the numbers (to re-plot or compare runs later) and the picture.
-    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-    history_path = OUTPUTS_DIR / "history.json"
-    history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
-    curves_path = OUTPUTS_DIR / "training_curves.png"
-    plot_history(history, curves_path)
-
-    best = max(history, key=lambda h: h["val_dice"])
-    total_minutes = sum(h["seconds"] for h in history) / 60
-    print(f"\ndone in {total_minutes:.1f} min. best epoch {best['epoch']}: "
-          f"val mDice {best['val_dice']:.4f}, mIoU {best['val_iou']:.4f}")
-
-    # Check the saved file: load it into a brand-new model and score val again.
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-    reloaded = UNet().to(device)
-    reloaded.load_state_dict(checkpoint["model_state"])
-    scores = evaluate(reloaded, val_loader, loss_fn, device)
-    print(f"reloaded {checkpoint_path.relative_to(ROOT)} (epoch {checkpoint['epoch']}): "
-          f"val mDice {scores['dice']:.4f} (should match the best epoch)")
-    print(f"saved {history_path.relative_to(ROOT)} and {curves_path.relative_to(ROOT)}")
-
-
-if __name__ == "__main__":
-    main()

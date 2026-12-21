@@ -37,9 +37,13 @@ new to deep learning and builds it step by step, one day-plan at a time.
   project packages). Run everything from the project root.
 - Plain `ls` hides dot-folders: use `ls -a` before saying `.venv` or
   `.gitignore` is missing.
-- Modules in `src/` import each other flatly (`from config import ...`).
-  Running `python src/x.py` puts `src/` on the path; `pyproject.toml` sets
-  `pythonpath = ["src"]` for pytest.
+- Layout: `src/` holds the modules, `scripts/` the programs to run. Modules
+  import each other flatly (`from config import ...`). Every script adds
+  `src/` to `sys.path` at its top; `pyproject.toml` does it for pytest
+  (`pythonpath = ["src", "scripts"]`). So a script must not share its name
+  with a module.
+- OpenCV: only `opencv-python-headless` (albumentations needs it); adding
+  `opencv-python` would conflict, both install the same `cv2` folder.
 - With `num_workers > 0`, Windows re-imports the script in every worker, so
   every entry point needs an `if __name__ == "__main__":` guard.
 
@@ -47,16 +51,16 @@ new to deep learning and builds it step by step, one day-plan at a time.
 
 | Command | Purpose |
 |---------|---------|
-| `python src/make_splits.py` | Regenerate `data/splits/*.txt` (deterministic) |
+| `python scripts/make_splits.py` | Regenerate `data/splits/*.txt` (deterministic) |
 | `python src/dataset.py` | Smoke test: one batch per split, shapes and ranges; workers augment independently; same seed gives the same batch |
 | `python src/metrics.py` | Smoke test: Dice/IoU on hand-checked examples |
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python src/train.py [--epochs N]` | Train (default `NUM_EPOCHS`, ~17 min), best val-mDice weights to `checkpoints/best.pt`, history and curves to `outputs/`; `--epochs 3` is a ~1 min check |
-| `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
-| `python src/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
-| `python src/analyze_errors.py` | Error analysis of `checkpoints/best.pt` on val: scores by polyp size, `outputs/val_worst.png`, `val_median.png`, `val_scores.csv` |
+| `python scripts/train.py --name NAME [--epochs N]` | Train (default `NUM_EPOCHS`, ~19 min): best val-mDice weights to `checkpoints/NAME.pt`, history and curves to `outputs/NAME/`; `--name try --epochs 3` is a ~1 min check |
+| `python scripts/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
+| `python scripts/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
+| `python scripts/analyze_errors.py --name NAME` | Error analysis of `checkpoints/NAME.pt` on val: scores by polyp size; `val_worst.png`, `val_median.png`, `val_scores.csv` in `outputs/NAME/` |
 | `python -m pytest -v` | Metric, model, loss, training and error-analysis tests (46 tests) |
 
 ## Code map
@@ -67,7 +71,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `LEARNING_RATE=1e-3`, `USE_BF16=True`, `CHECKPOINTS_DIR`, `NUM_EPOCHS=50`,
   `LR_PATIENCE=5`, `LR_FACTOR=0.5`, `MIN_LR=1e-6`).
   New constants go here.
-- `src/make_splits.py`: sorted IDs, shuffled with seed 42, split 800/100/100.
+- `scripts/make_splits.py`: sorted IDs, shuffled with seed 42, split 800/100/100.
 - `src/transforms.py`: `get_train_transforms()` (resize, flips, RandomRotate90,
   Affine, brightness/contrast, normalize) and `get_eval_transforms()`
   (resize + normalize).
@@ -95,7 +99,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - `src/losses.py`: `soft_dice_loss(logits, target, smooth=1.0)` (sigmoid
   inside, per-image, `1 - mean Dice`) and `BCEDiceLoss(bce_weight, dice_weight)`
   (`nn.Module`, BCE + soft Dice, both weights 1 by default).
-- `src/train.py`: `train_step(model, images, masks, loss_fn, optimizer,
+- `src/training.py`: `train_step(model, images, masks, loss_fn, optimizer,
   use_bf16=USE_BF16)`: `model.train()`, forward under bf16 `torch.autocast`
   (CUDA only), loss in fp32 (`logits.float()`), `zero_grad`, `backward`,
   `step`; returns the loss before the update as a float.
@@ -111,23 +115,22 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `{epoch, model_state, val_loss, val_dice, val_iou}` whenever val mDice
   improves, returns the history (list of dicts incl. `lr`) for plotting.
   `seed_everything(seed)`: Python, NumPy and torch (CPU + GPU) RNGs.
-  `main()`: argparse `--epochs`, `seed_everything(SEED)`, Adam +
-  `ReduceLROnPlateau(mode="max")`, trains a fresh UNet, then reloads
-  `checkpoints/best.pt` into a new model and re-scores val as a check, writes
-  `outputs/history.json` and `outputs/training_curves.png`.
-- `src/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
+- `scripts/train.py`: `--name`, `--epochs`; `seed_everything(SEED)`, Adam +
+  `ReduceLROnPlateau(mode="max")`, `fit` on a fresh UNet, writes the history
+  and curves, then reloads the checkpoint into a new model and re-scores val.
+- `scripts/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
   background probability; `OVERFIT_LR = 1e-3` (at 1e-4 Dice reaches ~0.99
   fast but background probs stall near 0.2, so the loss stays ~0.6).
-- `src/measure_memory.py`: a few timed `train_step`s per batch size; prints
+- `scripts/measure_memory.py`: a few timed `train_step`s per batch size; prints
   peak allocated/reserved memory, ms per step, img/s, epoch GPU time.
-- `src/analyze_errors.py`: `predict(model, loader, device)`, `score_image(pred,
+- `scripts/analyze_errors.py`: `predict(model, loader, device)`, `score_image(pred,
   mask)` (Dice, IoU, precision, recall, true/predicted area %); `main()` runs
   on val only.
 - `tests/test_analyze_errors.py`: `score_image` by hand, empty prediction.
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
 - `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
   ln 2 BCE), edge cases, per-image mean, gradient signs.
-- `tests/test_train.py`: `train_step` returns a float, changes every
+- `tests/test_training.py`: `train_step` returns a float, changes every
   parameter, lowers the loss on a repeated batch (base 8, 32x32); bf16 flag is
   a no-op on the CPU; bf16 step on the GPU stays finite and learns (skipped
   without CUDA); `train_one_epoch` on a tiny in-memory loader returns a
@@ -172,6 +175,9 @@ new to deep learning and builds it step by step, one day-plan at a time.
   (that would slow training down); runs match closely, not bit for bit.
 - Error analysis and every choice between models use val. The test split is
   scored once, at the end, with the final model.
+- Every training run has a name (`--name`, required), so a quick try cannot
+  overwrite a real run. The first full run is `baseline`. `outputs/try/` is
+  ignored by git.
 - Smoke tests under `if __name__ == "__main__":` stay in the modules as quick
   sanity checks; they never run on import.
 
@@ -183,7 +189,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
   GPU memory.
 - Day 3 (training): done. First full run (50 epochs, seed 42, bf16, batch 8,
   lr 1e-3, 19 min): best epoch 46, val mDice 0.8105, mIoU 0.7189
-  (`checkpoints/best.pt`, `outputs/history.json`, `outputs/training_curves.png`).
+  (run `baseline`).
   lr halved once (epoch 42); after that val mDice settled at ~0.80-0.81 and
   stopped swinging. Train and val loss tracked each other until ~epoch 40,
   then train kept falling (0.35) while val flattened (~0.44): an early sign of
@@ -191,38 +197,6 @@ new to deep learning and builds it step by step, one day-plan at a time.
   (100 val images: one image is 1% of the mean). Epoch time crept from 20 s to
   24 s (likely laptop GPU heat). Val is optimistic (the best epoch was chosen
   on it); the test split gives the honest number.
-
-### Day 3 plan: training (`src/losses.py`, `src/train.py`)
-
-1. `src/losses.py`: soft Dice loss on sigmoid probabilities, plus
-   `BCEWithLogitsLoss`, combined as BCE + Dice. Smoke test and pytest tests.
-2. One training step on one batch: forward → loss → `backward()` →
-   optimizer `step()` (Adam). Explain gradients and the optimizer.
-3. Overfit a single batch: loss should approach 0. Proves the model, loss
-   and optimizer are wired correctly before a long run.
-4. Measure training GPU memory at batch 8 and 16 (at base 64); decide
-   `BATCH_SIZE`. If memory is tight: mixed precision (`torch.autocast`),
-   smaller batch, or `BASE_CHANNELS = 32`.
-   Measured (5.1 GB free of 6 GB; Windows uses the rest):
-   fp32 batch 8: 3.95 GB reserved, 329 ms/step (33 s/epoch GPU time);
-   fp32 batch 16: 7.0 GB, spills into shared system RAM, 6 s/step (unusable);
-   bf16 autocast batch 8: 2.3 GB, 189 ms; batch 16: 4.1 GB, 362 ms (same img/s).
-   Decided: bf16 + batch 8 (done). Overfit check with bf16 still PASS
-   (loss 0.027, Dice 0.996, 59 s instead of 103 s).
-5. `train_one_epoch()`: loop over the train loader with a tqdm progress bar;
-   returns the mean loss.
-6. `evaluate()`: val loss, mDice, mIoU (`model.eval()`, `torch.no_grad()`,
-   sigmoid, threshold 0.5). Forward under the same bf16 autocast as training.
-7. Full loop over epochs: per-epoch log line, save the best checkpoint by
-   val mDice to `checkpoints/` (already in `.gitignore`). New constants
-   (`LEARNING_RATE`, `NUM_EPOCHS`, `CHECKPOINTS_DIR`) go in `config.py`.
-8. Learning-rate scheduler (e.g. `ReduceLROnPlateau`) and seeding for
-   reproducibility. `LEARNING_RATE` set to 1e-3 (stable and ~10x faster than
-   1e-4 in the overfit check, step 3); the scheduler lowers it later.
-   Done: `ReduceLROnPlateau` on val mDice (patience 5, factor 0.5, min 1e-6),
-   `seed_everything(SEED)`, per-worker augmentation seeds. Two `--epochs 2`
-   runs gave identical logs to 4 decimals.
-9. Run the real training; save loss/Dice curves to `outputs/`.
 
 ### Error analysis of the first model (val, done)
 
@@ -238,7 +212,3 @@ new to deep learning and builds it step by step, one day-plan at a time.
   augmentation (scale is only 0.9-1.1 now), then a pretrained encoder.
 
 Still open (README roadmap): test-split evaluation, once the model is final.
-
-Open suggestions, not yet acted on:
-- `requirements.txt` lists `opencv-python`, while albumentations pulls in
-  `opencv-python-headless`; the two can conflict.
