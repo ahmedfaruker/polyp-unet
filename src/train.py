@@ -4,6 +4,7 @@ Run: python src/train.py             (NUM_EPOCHS from config.py)
      python src/train.py --epochs 3  (a quick try)
 """
 
+import json
 import random
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ from config import (
     LR_PATIENCE,
     MIN_LR,
     NUM_EPOCHS,
+    OUTPUTS_DIR,
     ROOT,
     SEED,
     USE_BF16,
@@ -242,6 +244,7 @@ def main() -> None:
     from dataset import get_dataloader
     from losses import BCEDiceLoss
     from model import UNet
+    from viz import plot_history
 
     parser = argparse.ArgumentParser(description="Train the U-Net on Kvasir-SEG.")
     parser.add_argument("--epochs", type=int, default=NUM_EPOCHS,
@@ -269,6 +272,13 @@ def main() -> None:
     history = fit(model, train_loader, val_loader, loss_fn, optimizer, device,
                   args.epochs, checkpoint_path, scheduler)
 
+    # Keep the numbers (to re-plot or compare runs later) and the picture.
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    history_path = OUTPUTS_DIR / "history.json"
+    history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+    curves_path = OUTPUTS_DIR / "training_curves.png"
+    plot_history(history, curves_path)
+
     best = max(history, key=lambda h: h["val_dice"])
     total_minutes = sum(h["seconds"] for h in history) / 60
     print(f"\ndone in {total_minutes:.1f} min. best epoch {best['epoch']}: "
@@ -281,6 +291,7 @@ def main() -> None:
     scores = evaluate(reloaded, val_loader, loss_fn, device)
     print(f"reloaded {checkpoint_path.relative_to(ROOT)} (epoch {checkpoint['epoch']}): "
           f"val mDice {scores['dice']:.4f} (should match the best epoch)")
+    print(f"saved {history_path.relative_to(ROOT)} and {curves_path.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

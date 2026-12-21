@@ -53,7 +53,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python src/train.py [--epochs N]` | Train (default `NUM_EPOCHS`), best val-mDice weights to `checkpoints/best.pt`; `--epochs 3` is a ~1 min check |
+| `python src/train.py [--epochs N]` | Train (default `NUM_EPOCHS`, ~17 min), best val-mDice weights to `checkpoints/best.pt`, history and curves to `outputs/`; `--epochs 3` is a ~1 min check |
 | `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python src/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
 | `python -m pytest -v` | Metric, model, loss and training tests (44 tests) |
@@ -86,7 +86,10 @@ new to deep learning and builds it step by step, one day-plan at a time.
   out_channels=1, base_channels=BASE_CHANNELS)`, `count_parameters`.
   `UNet.forward` uses named skips `x1..x5` (kept readable on purpose) and
   raises `ValueError` if H or W is not a multiple of 16.
-- `src/viz.py`: `denormalize`, `overlay_mask`, `save_batch_overlay`.
+- `src/viz.py`: `denormalize`, `overlay_mask`, `save_batch_overlay`,
+  `plot_history(history, path)`: three panels (train/val loss, val mDice/mIoU
+  with the best epoch marked, learning rate on a log scale with one tick per
+  rate used). Colors: blue `#257de0`, orange `#f47230` (colorblind-safe pair).
 - `src/losses.py`: `soft_dice_loss(logits, target, smooth=1.0)` (sigmoid
   inside, per-image, `1 - mean Dice`) and `BCEDiceLoss(bce_weight, dice_weight)`
   (`nn.Module`, BCE + soft Dice, both weights 1 by default).
@@ -108,7 +111,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `seed_everything(seed)`: Python, NumPy and torch (CPU + GPU) RNGs.
   `main()`: argparse `--epochs`, `seed_everything(SEED)`, Adam +
   `ReduceLROnPlateau(mode="max")`, trains a fresh UNet, then reloads
-  `checkpoints/best.pt` into a new model and re-scores val as a check.
+  `checkpoints/best.pt` into a new model and re-scores val as a check, writes
+  `outputs/history.json` and `outputs/training_curves.png`.
 - `src/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
   background probability; `OVERFIT_LR = 1e-3` (at 1e-4 Dice reaches ~0.99
   fast but background probs stall near 0.2, so the loss stays ~0.6).
@@ -169,6 +173,16 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - Day 2 (U-Net model, `src/model.py`, `tests/test_model.py`): done.
   Measured: inference on a val batch of 8 at base 64 peaks at ~1.1 GB of
   GPU memory.
+- Day 3 (training): done. First full run (50 epochs, seed 42, bf16, batch 8,
+  lr 1e-3, 19 min): best epoch 46, val mDice 0.8105, mIoU 0.7189
+  (`checkpoints/best.pt`, `outputs/history.json`, `outputs/training_curves.png`).
+  lr halved once (epoch 42); after that val mDice settled at ~0.80-0.81 and
+  stopped swinging. Train and val loss tracked each other until ~epoch 40,
+  then train kept falling (0.35) while val flattened (~0.44): an early sign of
+  memorization. Val mDice swung up to +-0.05 between epochs at lr 1e-3
+  (100 val images: one image is 1% of the mean). Epoch time crept from 20 s to
+  24 s (likely laptop GPU heat). Val is optimistic (the best epoch was chosen
+  on it); the test split gives the honest number.
 
 ### Day 3 plan: training (`src/losses.py`, `src/train.py`)
 

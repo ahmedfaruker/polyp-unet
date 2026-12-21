@@ -1,4 +1,4 @@
-"""Visualization helpers: draw masks on top of images."""
+"""Visualization helpers: masks on top of images, and training curves."""
 
 from pathlib import Path
 
@@ -63,6 +63,86 @@ def save_batch_overlay(images: torch.Tensor, masks: torch.Tensor, path: Path) ->
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=100)
+    plt.close(fig)
+
+
+# Training-curve colors: the first two slots of a colorblind-safe palette
+# (blue, orange), and text inks that stay readable on white.
+SERIES_1 = "#257de0"
+SERIES_2 = "#f47230"
+TEXT = "#191919"
+TEXT_MUTED = "#666666"
+GRID = "#e5e5e5"
+
+
+def _style_axis(ax: plt.Axes, title: str) -> None:
+    """Quiet axes: light horizontal grid, no box, muted tick labels."""
+    ax.set_title(title, loc="left", fontsize=11, color=TEXT)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    ax.tick_params(colors=TEXT_MUTED, labelsize=9)
+    ax.set_xlabel("epoch", color=TEXT_MUTED, fontsize=9)
+
+
+def plot_history(history: list[dict[str, float]], path: Path) -> None:
+    """Save the training curves: losses, val scores and learning rate, one panel each.
+
+    The best epoch (highest val mDice, the saved checkpoint) is marked with a
+    dotted line in every panel.
+    """
+    epochs = [h["epoch"] for h in history]
+    best = max(history, key=lambda h: h["val_dice"])
+
+    fig, (ax_loss, ax_score, ax_lr) = plt.subplots(
+        1, 3, figsize=(15, 4.2), gridspec_kw={"width_ratios": [1, 1, 0.7]}
+    )
+
+    # Losses: the gap between them shows memorization (train keeps falling,
+    # val stops or rises).
+    ax_loss.plot(epochs, [h["train_loss"] for h in history], color=SERIES_1, lw=2, label="train")
+    ax_loss.plot(epochs, [h["val_loss"] for h in history], color=SERIES_2, lw=2, label="val")
+    _style_axis(ax_loss, "Loss (BCE + Dice)")
+    ax_loss.legend(frameon=False, fontsize=9, labelcolor=TEXT)
+
+    ax_score.plot(epochs, [h["val_dice"] for h in history], color=SERIES_1, lw=2, label="val mDice")
+    ax_score.plot(epochs, [h["val_iou"] for h in history], color=SERIES_2, lw=2, label="val mIoU")
+    ax_score.set_ylim(0, 1)
+    _style_axis(ax_score, "Val scores")
+    ax_score.legend(frameon=False, fontsize=9, labelcolor=TEXT, loc="lower right")
+    # Label to the left of the point when it sits in the right half, so it stays inside.
+    in_right_half = best["epoch"] > (epochs[0] + epochs[-1]) / 2
+    ax_score.annotate(
+        f"best: epoch {best['epoch']}\nmDice {best['val_dice']:.3f}",
+        xy=(best["epoch"], best["val_dice"]), xytext=(-10 if in_right_half else 10, 10),
+        textcoords="offset points", ha="right" if in_right_half else "left", va="bottom",
+        fontsize=9, color=TEXT,
+    )
+    ax_score.plot(best["epoch"], best["val_dice"], "o", ms=7, color=SERIES_1,
+                  markeredgecolor="white", markeredgewidth=2)
+
+    # Log scale: each halving by the scheduler is an equal step down.
+    ax_lr.step(epochs, [h["lr"] for h in history], where="post", color=SERIES_1, lw=2)
+    ax_lr.set_yscale("log")
+    # One tick per rate actually used (1.0e-03, 5.0e-04, ...), no minor ticks.
+    rates = sorted({h["lr"] for h in history})
+    ax_lr.set_yticks(rates, [f"{r:.1e}" for r in rates])
+    ax_lr.minorticks_off()
+    if len(rates) == 1:
+        ax_lr.set_ylim(rates[0] / 2, rates[0] * 2)
+    _style_axis(ax_lr, "Learning rate")
+
+    for ax in (ax_loss, ax_score, ax_lr):
+        ax.axvline(best["epoch"], color=TEXT_MUTED, lw=1, ls=":")
+        # Half an epoch of room on each side, so end points are not cut off.
+        ax.set_xlim(epochs[0] - 0.5, epochs[-1] + 0.5)
+
+    fig.tight_layout()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=120, facecolor="white")
     plt.close(fig)
 
 
