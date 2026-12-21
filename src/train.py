@@ -1,11 +1,18 @@
-"""Training: one optimization step, one epoch, and evaluation; the full loop comes later."""
+"""Training the U-Net: one step, one epoch, evaluation, and the full loop.
+
+Run: python src/train.py             (NUM_EPOCHS from config.py)
+     python src/train.py --epochs 3  (a quick try)
+"""
+
+import time
+from pathlib import Path
 
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from config import LEARNING_RATE, USE_BF16
+from config import CHECKPOINTS_DIR, LEARNING_RATE, NUM_EPOCHS, ROOT, USE_BF16
 from metrics import dice_score, iou_score
 
 
@@ -132,40 +139,110 @@ def evaluate(
     return {name: total / n_images for name, total in totals.items()}
 
 
-if __name__ == "__main__":
-    # Smoke test: python src/train.py
-    # Val scores of a fresh model, one epoch of training, val scores again.
-    import time
+def fit(
+    model: nn.Module,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    loss_fn: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+    num_epochs: int,
+    checkpoint_path: Path,
+    use_bf16: bool = USE_BF16,
+) -> list[dict[str, float]]:
+    """Train for num_epochs, scoring on val after each one.
+
+    Whenever val mDice beats the best so far, the weights are saved to
+    checkpoint_path. Later epochs can be worse than earlier ones (the model
+    starts memorizing the train images), so "best" matters more than "last".
+
+    Returns one dict per epoch: epoch, train_loss, val_loss, val_dice,
+    val_iou, seconds. Used later to plot the training curves.
+    """
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    best_dice = -1.0
+    history = []
+    width = len(str(num_epochs))  # so that "epoch  7/50" lines up with "epoch 10/50"
+
+    for epoch in range(1, num_epochs + 1):
+        start = time.perf_counter()
+        train_loss = train_one_epoch(model, train_loader, loss_fn, optimizer, device, use_bf16)
+        val = evaluate(model, val_loader, loss_fn, device, use_bf16)
+        seconds = time.perf_counter() - start
+
+        is_best = val["dice"] > best_dice
+        if is_best:
+            best_dice = val["dice"]
+            # state_dict(): every learned tensor by name. Only the weights are
+            # saved, not the code: loading needs a UNet built the same way.
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "model_state": model.state_dict(),
+                    "val_loss": val["loss"],
+                    "val_dice": val["dice"],
+                    "val_iou": val["iou"],
+                },
+                checkpoint_path,
+            )
+
+        history.append({
+            "epoch": epoch,
+            "train_loss": train_loss,
+            "val_loss": val["loss"],
+            "val_dice": val["dice"],
+            "val_iou": val["iou"],
+            "seconds": seconds,
+        })
+        print(f"epoch {epoch:>{width}}/{num_epochs} | train loss {train_loss:.4f} | "
+              f"val loss {val['loss']:.4f} | mDice {val['dice']:.4f} | mIoU {val['iou']:.4f} | "
+              f"{seconds:4.1f} s" + (" | best, saved" if is_best else ""))
+
+    return history
+
+
+def main() -> None:
+    import argparse
 
     from dataset import get_dataloader
     from losses import BCEDiceLoss
     from model import UNet
 
+    parser = argparse.ArgumentParser(description="Train the U-Net on Kvasir-SEG.")
+    parser.add_argument("--epochs", type=int, default=NUM_EPOCHS,
+                        help=f"number of epochs (default: {NUM_EPOCHS} from config.py)")
+    args = parser.parse_args()
+
     torch.manual_seed(0)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train_loader = get_dataloader("train")
     val_loader = get_dataloader("val")
+    checkpoint_path = CHECKPOINTS_DIR / "best.pt"
     print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
-          f"train {len(train_loader.dataset)} images, val {len(val_loader.dataset)} images")
+          f"train {len(train_loader.dataset)}, val {len(val_loader.dataset)} images | "
+          f"{args.epochs} epochs | lr {LEARNING_RATE:.0e}")
 
     model = UNet().to(device)
     loss_fn = BCEDiceLoss()
     # Adam gets the list of parameters it is allowed to change.
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
 
-    def show(label: str, scores: dict[str, float]) -> None:
-        print(f"{label:<22} val loss {scores['loss']:.4f} | "
-              f"mDice {scores['dice']:.4f} | mIoU {scores['iou']:.4f}")
+    history = fit(model, train_loader, val_loader, loss_fn, optimizer, device,
+                  args.epochs, checkpoint_path)
 
-    show("before training:", evaluate(model, val_loader, loss_fn, device))
+    best = max(history, key=lambda h: h["val_dice"])
+    total_minutes = sum(h["seconds"] for h in history) / 60
+    print(f"\ndone in {total_minutes:.1f} min. best epoch {best['epoch']}: "
+          f"val mDice {best['val_dice']:.4f}, mIoU {best['val_iou']:.4f}")
 
-    start = time.perf_counter()
-    train_loss = train_one_epoch(model, train_loader, loss_fn, optimizer, device)
-    train_time = time.perf_counter() - start
-    print(f"epoch 1: mean train loss {train_loss:.4f} ({train_time:.1f} s)")
+    # Check the saved file: load it into a brand-new model and score val again.
+    checkpoint = torch.load(checkpoint_path, map_location=device)
+    reloaded = UNet().to(device)
+    reloaded.load_state_dict(checkpoint["model_state"])
+    scores = evaluate(reloaded, val_loader, loss_fn, device)
+    print(f"reloaded {checkpoint_path.relative_to(ROOT)} (epoch {checkpoint['epoch']}): "
+          f"val mDice {scores['dice']:.4f} (should match the best epoch)")
 
-    start = time.perf_counter()
-    show("after 1 epoch:", evaluate(model, val_loader, loss_fn, device))
-    print(f"evaluation time: {time.perf_counter() - start:.1f} s")
-    if device.type == "cuda":
-        print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB")
+
+if __name__ == "__main__":
+    main()

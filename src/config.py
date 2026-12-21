@@ -10,6 +10,8 @@ IMAGES_DIR = RAW_DIR / "images"
 MASKS_DIR = RAW_DIR / "masks"
 SPLITS_DIR = DATA_DIR / "splits"
 OUTPUTS_DIR = ROOT / "outputs"
+# Saved model weights (large binaries, ignored by git).
+CHECKPOINTS_DIR = ROOT / "checkpoints"
 
 # --- Split ---
 SEED = 42
@@ -53,3 +55,8 @@ LEARNING_RATE = 1e-3
 # 2.3 GB instead of 3.95 GB, 186 ms instead of 329 ms per step. bf16 has the
 # same range as fp32, so no GradScaler is needed (unlike fp16). GPU only.
 USE_BF16 = True
+
+# One epoch = one pass over the 800 train images (~22 s with bf16).
+# 50 epochs is ~20 minutes. Only the best epoch by val mDice is kept,
+# so training longer than needed costs time, not quality.
+NUM_EPOCHS = 50

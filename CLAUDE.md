@@ -53,17 +53,17 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python src/train.py` | Smoke test: val scores of a fresh model, one train epoch, val scores again (~30 s) |
+| `python src/train.py [--epochs N]` | Train (default `NUM_EPOCHS`), best val-mDice weights to `checkpoints/best.pt`; `--epochs 3` is a ~1 min check |
 | `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python src/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
-| `python -m pytest -v` | Metric, model, loss and training tests (41 tests) |
+| `python -m pytest -v` | Metric, model, loss and training tests (42 tests) |
 
 ## Code map
 
 - `src/config.py`: all constants (paths, `SEED=42`, split ratios,
   `IMAGE_SIZE=256`, `MASK_THRESHOLD=127`, `BATCH_SIZE=8`, `NUM_WORKERS=2`,
   ImageNet `MEAN`/`STD`, `OUTPUTS_DIR`, `BASE_CHANNELS=64`,
-  `LEARNING_RATE=1e-3`, `USE_BF16=True`).
+  `LEARNING_RATE=1e-3`, `USE_BF16=True`, `CHECKPOINTS_DIR`, `NUM_EPOCHS=50`).
   New constants go here.
 - `src/make_splits.py`: sorted IDs, shuffled with seed 42, split 800/100/100.
 - `src/transforms.py`: `get_train_transforms()` (resize, flips, RandomRotate90,
@@ -94,6 +94,12 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `evaluate(model, loader, loss_fn, device, use_bf16)`: `@torch.no_grad()`,
   `model.eval()`, same bf16 autocast, sigmoid > 0.5; returns
   `{"loss", "dice", "iou"}` as per-image means (batch means x batch size).
+  `fit(model, train_loader, val_loader, loss_fn, optimizer, device,
+  num_epochs, checkpoint_path, use_bf16)`: per-epoch log line, saves
+  `{epoch, model_state, val_loss, val_dice, val_iou}` whenever val mDice
+  improves, returns the history (list of dicts) for plotting. `main()`:
+  argparse `--epochs`, trains a fresh UNet, then reloads `checkpoints/best.pt`
+  into a new model and re-scores val as a check.
 - `src/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
   background probability; `OVERFIT_LR = 1e-3` (at 1e-4 Dice reaches ~0.99
   fast but background probs stall near 0.2, so the loss stays ~0.6).
@@ -108,7 +114,9 @@ new to deep learning and builds it step by step, one day-plan at a time.
   without CUDA); `train_one_epoch` on a tiny in-memory loader returns a
   finite float and lowers the loss over 3 epochs; `evaluate` weights scores
   by image, not by batch (oracle model, batches 2+2+1: 0.8, not 0.667), leaves
-  the model in eval mode with unchanged parameters and no gradients.
+  the model in eval mode with unchanged parameters and no gradients; `fit`
+  returns one history entry per epoch and saves the best-Dice epoch to a
+  `tmp_path` checkpoint that loads into a fresh UNet.
 - `tests/test_model.py`: output shape (incl. non-square), size check,
   parameter count (31,037,633 at base 64), every parameter gets a gradient.
   Uses `base_channels=8` for speed.

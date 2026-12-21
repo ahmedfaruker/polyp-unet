@@ -120,3 +120,28 @@ def test_evaluate_does_not_train():
     for old, new in zip(before, model.parameters()):
         assert torch.equal(old, new.detach())
         assert new.grad is None  # no_grad: nothing was recorded
+
+
+def test_fit_logs_every_epoch_and_saves_the_best(tmp_path):
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from train import fit
+
+    model, images, masks, optimizer = make_setup()
+    loader = DataLoader(TensorDataset(images, masks), batch_size=2)
+    checkpoint_path = tmp_path / "sub" / "best.pt"  # folder is created by fit
+
+    history = fit(model, loader, loader, BCEDiceLoss(), optimizer,
+                  torch.device("cpu"), num_epochs=3, checkpoint_path=checkpoint_path)
+
+    assert [h["epoch"] for h in history] == [1, 2, 3]
+    assert set(history[0]) == {"epoch", "train_loss", "val_loss", "val_dice", "val_iou", "seconds"}
+
+    # The file holds the epoch with the highest val Dice (the first one on ties).
+    checkpoint = torch.load(checkpoint_path)
+    best = max(history, key=lambda h: h["val_dice"])
+    assert checkpoint["epoch"] == best["epoch"]
+    assert checkpoint["val_dice"] == pytest.approx(best["val_dice"])
+
+    # The saved weights load into a fresh model of the same shape.
+    UNet(base_channels=8).load_state_dict(checkpoint["model_state"])
