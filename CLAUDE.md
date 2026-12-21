@@ -20,8 +20,13 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - **"Try it" commands** must run a file from the terminal
   (e.g. `python src/dataset.py`), never Python REPL snippets. If a module has
   nothing runnable, add an `if __name__ == "__main__":` smoke test.
-- **Git:** the user makes the commits. When asked, suggest an English commit
-  message; do not commit yourself.
+- **Git:** the user makes the commits; do not commit yourself.
+  Whenever the work reaches a good moment to commit, tell the user
+  unprompted and suggest an English commit message. Judge it on the spot;
+  do not plan commit points in advance. A good moment: a finished piece that
+  works (`pytest` passes) and fits in one line; rule of thumb: "if the next
+  step breaks everything, would I want to come back here?" Not every step
+  (pure experiments are not commits), but not once a day either.
 
 ## Environment
 
@@ -47,7 +52,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/metrics.py` | Smoke test: Dice/IoU on hand-checked examples |
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
-| `python -m pytest -v` | Metric and model tests (23 tests) |
+| `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
+| `python -m pytest -v` | Metric, model and loss tests (33 tests) |
 
 ## Code map
 
@@ -70,7 +76,12 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `UNet.forward` uses named skips `x1..x5` (kept readable on purpose) and
   raises `ValueError` if H or W is not a multiple of 16.
 - `src/viz.py`: `denormalize`, `overlay_mask`, `save_batch_overlay`.
+- `src/losses.py`: `soft_dice_loss(logits, target, smooth=1.0)` (sigmoid
+  inside, per-image, `1 - mean Dice`) and `BCEDiceLoss(bce_weight, dice_weight)`
+  (`nn.Module`, BCE + soft Dice, both weights 1 by default).
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
+- `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
+  ln 2 BCE), edge cases, per-image mean, gradient signs.
 - `tests/test_model.py`: output shape (incl. non-square), size check,
   parameter count (31,037,633 at base 64), every parameter gets a gradient.
   Uses `base_channels=8` for speed.
