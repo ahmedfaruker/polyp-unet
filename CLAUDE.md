@@ -54,6 +54,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
 | `python src/train.py` | Smoke test: one training step on a real train batch (loss before/after, gradients, GPU memory) |
+| `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~100 s); must print PASS |
 | `python -m pytest -v` | Metric, model, loss and training-step tests (36 tests) |
 
 ## Code map
@@ -84,6 +85,9 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - `src/train.py`: `train_step(model, images, masks, loss_fn, optimizer)`:
   `model.train()`, forward, loss, `zero_grad`, `backward`, `step`; returns
   the loss before the update as a float.
+- `src/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
+  background probability; `OVERFIT_LR = 1e-3` (at 1e-4 Dice reaches ~0.99
+  fast but background probs stall near 0.2, so the loss stays ~0.6).
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
 - `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
   ln 2 BCE), edge cases, per-image mean, gradient signs.
@@ -145,7 +149,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
    val mDice to `checkpoints/` (already in `.gitignore`). New constants
    (`LEARNING_RATE`, `NUM_EPOCHS`, `CHECKPOINTS_DIR`) go in `config.py`.
 8. Learning-rate scheduler (e.g. `ReduceLROnPlateau`) and seeding for
-   reproducibility.
+   reproducibility. Revisit `LEARNING_RATE`: 1e-3 was stable and much faster
+   than 1e-4 in the overfit check (step 3).
 9. Run the real training; save loss/Dice curves to `outputs/`.
 
 After Day 3 (README roadmap): test-split evaluation and prediction
