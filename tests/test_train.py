@@ -58,3 +58,20 @@ def test_bf16_step_on_gpu_learns():
               for _ in range(5)]
     assert all(math.isfinite(loss) for loss in losses)
     assert losses[-1] < losses[0]
+
+
+def test_train_one_epoch_returns_mean_loss_and_learns():
+    # A tiny fixed dataset: 4 images, batches of 2 -> 2 steps per epoch.
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from train import train_one_epoch
+
+    model, images, masks, optimizer = make_setup()
+    images, masks = torch.cat([images, images]), torch.cat([masks, masks])
+    loader = DataLoader(TensorDataset(images, masks), batch_size=2)
+    device = torch.device("cpu")
+
+    epoch_losses = [train_one_epoch(model, loader, BCEDiceLoss(), optimizer, device)
+                    for _ in range(3)]
+    assert all(isinstance(loss, float) and math.isfinite(loss) for loss in epoch_losses)
+    assert epoch_losses[-1] < epoch_losses[0]

@@ -1,7 +1,9 @@
-"""Training: one optimization step for now; the full loop comes later."""
+"""Training: one optimization step, one epoch; the full loop comes later."""
 
 import torch
 from torch import nn
+from torch.utils.data import DataLoader
+from tqdm import tqdm
 
 from config import LEARNING_RATE, USE_BF16
 
@@ -54,53 +56,64 @@ def train_step(
     return loss.item()
 
 
+def train_one_epoch(
+    model: nn.Module,
+    loader: DataLoader,
+    loss_fn: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+    use_bf16: bool = USE_BF16,
+) -> float:
+    """One pass over the whole train loader. Returns the mean loss of its batches.
+
+    The model changes after every batch, so this is the average over a moving
+    target: early batches were scored by a worse model than late ones.
+    """
+    total_loss = 0.0
+    # tqdm wraps the loader and draws a progress bar while we iterate over it.
+    progress = tqdm(loader, desc="train", unit="batch", leave=False)
+    for images, masks in progress:
+        # non_blocking: with pin_memory=True (set in get_dataloader), the copy
+        # to the GPU can overlap with work the GPU is still doing.
+        images = images.to(device, non_blocking=True)
+        masks = masks.to(device, non_blocking=True)
+
+        loss = train_step(model, images, masks, loss_fn, optimizer, use_bf16)
+        total_loss += loss
+        progress.set_postfix(loss=f"{loss:.4f}")
+
+    # Every batch has the same size (drop_last=True for train),
+    # so the mean over batches is also the mean over images.
+    return total_loss / len(loader)
+
+
 if __name__ == "__main__":
     # Smoke test: python src/train.py
-    # One training step on one real batch, and what it changed.
+    # One epoch over the real train split, from a fresh model.
+    import time
+
     from dataset import get_dataloader
     from losses import BCEDiceLoss
     from model import UNet
 
     torch.manual_seed(0)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'}")
-
-    images, masks = next(iter(get_dataloader("train")))
-    images, masks = images.to(device), masks.to(device)
-    print(f"batch: images {tuple(images.shape)}, masks {tuple(masks.shape)}")
+    loader = get_dataloader("train")
+    print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
+          f"{len(loader.dataset)} images -> {len(loader)} batches of {loader.batch_size}")
 
     model = UNet().to(device)
     loss_fn = BCEDiceLoss()
     # Adam gets the list of parameters it is allowed to change.
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
 
-    # Watch one parameter tensor: the very first conv layer's weights.
-    name, watched = next(iter(model.named_parameters()))
-    before = watched.detach().clone()
-    print(f"\nwatching '{name}' {tuple(watched.shape)}")
-    print(f"  grad before the step: {watched.grad}  (nothing computed yet)")
+    start = time.perf_counter()
+    mean_loss = train_one_epoch(model, loader, loss_fn, optimizer, device)
+    elapsed = time.perf_counter() - start
 
-    loss_before = train_step(model, images, masks, loss_fn, optimizer)
-
-    # After the step: gradients are still stored, parameters have moved.
-    grads = [p.grad for p in model.parameters()]
-    n_with_grad = sum(g is not None for g in grads)
-    grad_norm = torch.sqrt(sum((g ** 2).sum() for g in grads if g is not None))
-    change = (watched.detach() - before).abs()
-    print(f"  grad after the step:  shape {tuple(watched.grad.shape)}, "
-          f"mean |grad| = {watched.grad.abs().mean():.2e}")
-    print(f"  weights changed by:   mean {change.mean():.2e}, max {change.max():.2e} "
-          f"(lr = {LEARNING_RATE:.0e})")
-    print(f"\nparameter tensors with a gradient: {n_with_grad}/{len(grads)}")
-    print(f"total gradient norm: {grad_norm:.3f}")
-
-    # Same batch again, no update: did that one step help?
-    with torch.no_grad():
-        loss_after = loss_fn(model(images), masks).item()
-    print(f"\nloss before the step: {loss_before:.4f}")
-    print(f"loss after the step:  {loss_after:.4f}  "
-          f"({'lower' if loss_after < loss_before else 'NOT lower'}, same batch)")
-
+    print(f"epoch 1: mean train loss {mean_loss:.4f} "
+          f"(a fresh model starts near 1.6)")
+    print(f"time: {elapsed:.1f} s, {len(loader.dataset) / elapsed:.1f} img/s "
+          f"(GPU alone: ~19 s; the rest is data loading and worker start-up)")
     if device.type == "cuda":
-        print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB "
-              f"(batch {images.shape[0]}, training)")
+        print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB")

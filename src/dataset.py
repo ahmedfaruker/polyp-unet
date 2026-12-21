@@ -78,6 +78,10 @@ def get_dataloader(
         pin_memory=torch.cuda.is_available(),
         # Train: skip a too-small last batch (BatchNorm breaks on 1 sample).
         drop_last=is_train,
+        # Keep the worker processes alive between epochs. Otherwise they are
+        # restarted every epoch, which costs ~4 s each time on Windows.
+        # Only allowed with workers (num_workers=0 loads in the main process).
+        persistent_workers=num_workers > 0,
     )
 
 
