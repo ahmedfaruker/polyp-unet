@@ -53,10 +53,10 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python src/train.py` | Smoke test: one epoch on the real train split (mean loss, time, img/s, GPU memory; ~23 s) |
+| `python src/train.py` | Smoke test: val scores of a fresh model, one train epoch, val scores again (~30 s) |
 | `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python src/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
-| `python -m pytest -v` | Metric, model, loss and training-step tests (39 tests) |
+| `python -m pytest -v` | Metric, model, loss and training tests (41 tests) |
 
 ## Code map
 
@@ -91,6 +91,9 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `train_one_epoch(model, loader, loss_fn, optimizer, device, use_bf16)`:
   tqdm bar with the live batch loss, `non_blocking` copies to the GPU,
   returns the mean batch loss.
+  `evaluate(model, loader, loss_fn, device, use_bf16)`: `@torch.no_grad()`,
+  `model.eval()`, same bf16 autocast, sigmoid > 0.5; returns
+  `{"loss", "dice", "iou"}` as per-image means (batch means x batch size).
 - `src/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
   background probability; `OVERFIT_LR = 1e-3` (at 1e-4 Dice reaches ~0.99
   fast but background probs stall near 0.2, so the loss stays ~0.6).
@@ -103,7 +106,9 @@ new to deep learning and builds it step by step, one day-plan at a time.
   parameter, lowers the loss on a repeated batch (base 8, 32x32); bf16 flag is
   a no-op on the CPU; bf16 step on the GPU stays finite and learns (skipped
   without CUDA); `train_one_epoch` on a tiny in-memory loader returns a
-  finite float and lowers the loss over 3 epochs.
+  finite float and lowers the loss over 3 epochs; `evaluate` weights scores
+  by image, not by batch (oracle model, batches 2+2+1: 0.8, not 0.667), leaves
+  the model in eval mode with unchanged parameters and no gradients.
 - `tests/test_model.py`: output shape (incl. non-square), size check,
   parameter count (31,037,633 at base 64), every parameter gets a gradient.
   Uses `base_channels=8` for speed.

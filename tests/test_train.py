@@ -1,9 +1,10 @@
-"""Tests for one training step. Uses a tiny U-Net (base_channels=8) for speed."""
+"""Tests for train_step, train_one_epoch and evaluate. Uses a tiny U-Net (base_channels=8) for speed."""
 
 import math
 
 import pytest
 import torch
+from torch import nn
 
 from losses import BCEDiceLoss
 from model import UNet
@@ -75,3 +76,47 @@ def test_train_one_epoch_returns_mean_loss_and_learns():
                     for _ in range(3)]
     assert all(isinstance(loss, float) and math.isfinite(loss) for loss in epoch_losses)
     assert epoch_losses[-1] < epoch_losses[0]
+
+
+class OracleModel(nn.Module):
+    """Returns channel 0 of the input as confident logits: the test decides the prediction."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, :1] * 20
+
+
+def test_evaluate_weights_scores_by_image_not_by_batch():
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from train import evaluate
+
+    # 5 images in batches of 2, 2, 1. Images 0-3 predict the mask exactly
+    # (Dice 1), image 4 predicts its inverse (Dice 0).
+    masks = (torch.rand(5, 1, 16, 16) > 0.5).float()
+    masks[:, :, 0, 0] = 1  # every mask has at least one polyp pixel
+    signs = torch.tensor([1, 1, 1, 1, -1.0]).view(5, 1, 1, 1)
+    images = ((masks * 2 - 1) * signs).repeat(1, 3, 1, 1)
+    loader = DataLoader(TensorDataset(images, masks), batch_size=2)
+
+    scores = evaluate(OracleModel(), loader, BCEDiceLoss(), torch.device("cpu"))
+    # Per image: (1 + 1 + 1 + 1 + 0) / 5 = 0.8.
+    # A plain mean of batch means would give (1 + 1 + 0) / 3 = 0.667.
+    assert scores["dice"] == pytest.approx(0.8)
+    assert scores["iou"] == pytest.approx(0.8)
+    assert set(scores) == {"loss", "dice", "iou"}
+
+
+def test_evaluate_does_not_train():
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from train import evaluate
+
+    model, images, masks, _ = make_setup()
+    before = [p.detach().clone() for p in model.parameters()]
+    loader = DataLoader(TensorDataset(images, masks), batch_size=2)
+    evaluate(model, loader, BCEDiceLoss(), torch.device("cpu"))
+
+    assert not model.training  # left in eval mode
+    for old, new in zip(before, model.parameters()):
+        assert torch.equal(old, new.detach())
+        assert new.grad is None  # no_grad: nothing was recorded

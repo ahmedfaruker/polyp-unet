@@ -1,4 +1,4 @@
-"""Training: one optimization step, one epoch; the full loop comes later."""
+"""Training: one optimization step, one epoch, and evaluation; the full loop comes later."""
 
 import torch
 from torch import nn
@@ -6,6 +6,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from config import LEARNING_RATE, USE_BF16
+from metrics import dice_score, iou_score
 
 
 def train_step(
@@ -87,9 +88,53 @@ def train_one_epoch(
     return total_loss / len(loader)
 
 
+@torch.no_grad()
+def evaluate(
+    model: nn.Module,
+    loader: DataLoader,
+    loss_fn: nn.Module,
+    device: torch.device,
+    use_bf16: bool = USE_BF16,
+) -> dict[str, float]:
+    """Score the model on a whole loader (val or test) without changing it.
+
+    Returns {"loss", "dice", "iou"}: means over images, so that a smaller last
+    batch (val: 12 x 8 + 4 images) does not count as much as a full one.
+    """
+    # eval(): BatchNorm uses the running averages collected during training,
+    # not the statistics of this batch. Predictions then depend only on the
+    # image itself, not on which other images share its batch.
+    model.eval()
+
+    totals = {"loss": 0.0, "dice": 0.0, "iou": 0.0}
+    n_images = 0
+    for images, masks in tqdm(loader, desc="eval", unit="batch", leave=False):
+        images = images.to(device, non_blocking=True)
+        masks = masks.to(device, non_blocking=True)
+
+        # Same precision as in training, so val scores match how the model ran.
+        bf16 = use_bf16 and images.device.type == "cuda"
+        with torch.autocast(device_type=images.device.type, dtype=torch.bfloat16, enabled=bf16):
+            logits = model(images)
+        logits = logits.float()
+
+        # Prediction: probability > 0.5 -> polyp. Metrics need a 0/1 mask.
+        preds = (torch.sigmoid(logits) > 0.5).float()
+
+        # Each function returns the mean over this batch; multiplying by the
+        # batch size turns it back into a sum, so batches are weighted by size.
+        batch_size = images.shape[0]
+        totals["loss"] += loss_fn(logits, masks).item() * batch_size
+        totals["dice"] += dice_score(preds, masks).item() * batch_size
+        totals["iou"] += iou_score(preds, masks).item() * batch_size
+        n_images += batch_size
+
+    return {name: total / n_images for name, total in totals.items()}
+
+
 if __name__ == "__main__":
     # Smoke test: python src/train.py
-    # One epoch over the real train split, from a fresh model.
+    # Val scores of a fresh model, one epoch of training, val scores again.
     import time
 
     from dataset import get_dataloader
@@ -98,22 +143,29 @@ if __name__ == "__main__":
 
     torch.manual_seed(0)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    loader = get_dataloader("train")
+    train_loader = get_dataloader("train")
+    val_loader = get_dataloader("val")
     print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
-          f"{len(loader.dataset)} images -> {len(loader)} batches of {loader.batch_size}")
+          f"train {len(train_loader.dataset)} images, val {len(val_loader.dataset)} images")
 
     model = UNet().to(device)
     loss_fn = BCEDiceLoss()
     # Adam gets the list of parameters it is allowed to change.
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
 
-    start = time.perf_counter()
-    mean_loss = train_one_epoch(model, loader, loss_fn, optimizer, device)
-    elapsed = time.perf_counter() - start
+    def show(label: str, scores: dict[str, float]) -> None:
+        print(f"{label:<22} val loss {scores['loss']:.4f} | "
+              f"mDice {scores['dice']:.4f} | mIoU {scores['iou']:.4f}")
 
-    print(f"epoch 1: mean train loss {mean_loss:.4f} "
-          f"(a fresh model starts near 1.6)")
-    print(f"time: {elapsed:.1f} s, {len(loader.dataset) / elapsed:.1f} img/s "
-          f"(GPU alone: ~19 s; the rest is data loading and worker start-up)")
+    show("before training:", evaluate(model, val_loader, loss_fn, device))
+
+    start = time.perf_counter()
+    train_loss = train_one_epoch(model, train_loader, loss_fn, optimizer, device)
+    train_time = time.perf_counter() - start
+    print(f"epoch 1: mean train loss {train_loss:.4f} ({train_time:.1f} s)")
+
+    start = time.perf_counter()
+    show("after 1 epoch:", evaluate(model, val_loader, loss_fn, device))
+    print(f"evaluation time: {time.perf_counter() - start:.1f} s")
     if device.type == "cuda":
         print(f"peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**2:.0f} MB")
