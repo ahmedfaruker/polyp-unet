@@ -40,3 +40,9 @@ STD = (0.229, 0.224, 0.225)
 # parameters). 32 has ~4x fewer (7.8M): faster, and less prone to memorizing
 # the 800 training images. Worth comparing both later.
 BASE_CHANNELS = 64
+
+# --- Training ---
+# How big a step the optimizer takes on each update. 1e-4 is a common,
+# safe starting point for Adam on segmentation (Adam's default 1e-3 can
+# be unstable on a from-scratch U-Net).
+LEARNING_RATE = 1e-4

@@ -53,13 +53,15 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python -m pytest -v` | Metric, model and loss tests (33 tests) |
+| `python src/train.py` | Smoke test: one training step on a real train batch (loss before/after, gradients, GPU memory) |
+| `python -m pytest -v` | Metric, model, loss and training-step tests (36 tests) |
 
 ## Code map
 
 - `src/config.py`: all constants (paths, `SEED=42`, split ratios,
   `IMAGE_SIZE=256`, `MASK_THRESHOLD=127`, `BATCH_SIZE=8`, `NUM_WORKERS=2`,
-  ImageNet `MEAN`/`STD`, `OUTPUTS_DIR`, `BASE_CHANNELS=64`).
+  ImageNet `MEAN`/`STD`, `OUTPUTS_DIR`, `BASE_CHANNELS=64`,
+  `LEARNING_RATE=1e-4`).
   New constants go here.
 - `src/make_splits.py`: sorted IDs, shuffled with seed 42, split 800/100/100.
 - `src/transforms.py`: `get_train_transforms()` (resize, flips, RandomRotate90,
@@ -79,9 +81,14 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - `src/losses.py`: `soft_dice_loss(logits, target, smooth=1.0)` (sigmoid
   inside, per-image, `1 - mean Dice`) and `BCEDiceLoss(bce_weight, dice_weight)`
   (`nn.Module`, BCE + soft Dice, both weights 1 by default).
+- `src/train.py`: `train_step(model, images, masks, loss_fn, optimizer)`:
+  `model.train()`, forward, loss, `zero_grad`, `backward`, `step`; returns
+  the loss before the update as a float.
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
 - `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
   ln 2 BCE), edge cases, per-image mean, gradient signs.
+- `tests/test_train.py`: `train_step` returns a float, changes every
+  parameter, lowers the loss on a repeated batch (base 8, 32x32).
 - `tests/test_model.py`: output shape (incl. non-square), size check,
   parameter count (31,037,633 at base 64), every parameter gets a gradient.
   Uses `base_channels=8` for speed.
@@ -116,7 +123,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - Day 1 (data and metrics): done, committed in `350c1e4`.
 - Day 2 (U-Net model, `src/model.py`, `tests/test_model.py`): done.
   Measured: inference on a val batch of 8 at base 64 peaks at ~1.1 GB of
-  GPU memory.
+  GPU memory. Training (forward + backward + Adam) at batch 8 peaks at
+  ~3.0 GB.
 
 ### Day 3 plan: training (`src/losses.py`, `src/train.py`)
 
