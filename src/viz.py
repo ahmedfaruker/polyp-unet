@@ -1,4 +1,4 @@
-"""Visualization helpers: masks on top of images, and training curves."""
+"""Visualization helpers: masks and errors on top of images, and training curves."""
 
 from pathlib import Path
 
@@ -63,6 +63,46 @@ def save_batch_overlay(images: torch.Tensor, masks: torch.Tensor, path: Path) ->
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=100)
+    plt.close(fig)
+
+
+# Error-map colors, chosen to stand out from pink tissue and from each other.
+HIT_COLOR = (0.0, 0.85, 0.3)  # green: polyp, found
+MISS_COLOR = (0.1, 0.35, 1.0)  # blue: polyp, missed
+FALSE_COLOR = (1.0, 0.85, 0.0)  # yellow: predicted, but not polyp
+
+
+def save_error_grid(
+    images: torch.Tensor, masks: torch.Tensor, preds: torch.Tensor, titles: list[str], path: Path
+) -> None:
+    """Save a grid of [image | error map] pairs, two pairs per row."""
+    images_np = denormalize(images)
+    masks_np = masks[:, 0].cpu().numpy().astype(bool)
+    preds_np = preds[:, 0].cpu().numpy().astype(bool)
+
+    n_rows = int(np.ceil(len(images_np) / 2))
+    fig, axes = plt.subplots(n_rows, 4, figsize=(12, n_rows * 3.2 + 0.5), squeeze=False)
+    for ax in axes.flat:
+        ax.axis("off")
+    for i, image in enumerate(images_np):
+        ax_image, ax_error = axes[i // 2, (i % 2) * 2:(i % 2) * 2 + 2]
+        error = image.copy()
+        for region, color in [
+            (masks_np[i] & preds_np[i], HIT_COLOR),
+            (masks_np[i] & ~preds_np[i], MISS_COLOR),
+            (~masks_np[i] & preds_np[i], FALSE_COLOR),
+        ]:
+            error[region] = 0.5 * image[region] + 0.5 * np.array(color)
+        ax_image.imshow(image)
+        ax_image.set_title(titles[i], fontsize=10, loc="left")
+        ax_error.imshow(error)
+
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (HIT_COLOR, MISS_COLOR, FALSE_COLOR)]
+    fig.legend(handles, ["found", "missed", "false alarm"], loc="upper center", ncol=3,
+               frameon=False, fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.4 / fig.get_figheight()))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=90, facecolor="white")
     plt.close(fig)
 
 

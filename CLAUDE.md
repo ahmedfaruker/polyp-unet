@@ -56,7 +56,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/train.py [--epochs N]` | Train (default `NUM_EPOCHS`, ~17 min), best val-mDice weights to `checkpoints/best.pt`, history and curves to `outputs/`; `--epochs 3` is a ~1 min check |
 | `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python src/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
-| `python -m pytest -v` | Metric, model, loss and training tests (44 tests) |
+| `python src/analyze_errors.py` | Error analysis of `checkpoints/best.pt` on val: scores by polyp size, `outputs/val_worst.png`, `val_median.png`, `val_scores.csv` |
+| `python -m pytest -v` | Metric, model, loss, training and error-analysis tests (46 tests) |
 
 ## Code map
 
@@ -87,6 +88,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `UNet.forward` uses named skips `x1..x5` (kept readable on purpose) and
   raises `ValueError` if H or W is not a multiple of 16.
 - `src/viz.py`: `denormalize`, `overlay_mask`, `save_batch_overlay`,
+  `save_error_grid` (green found, blue missed, yellow false alarm),
   `plot_history(history, path)`: three panels (train/val loss, val mDice/mIoU
   with the best epoch marked, learning rate on a log scale with one tick per
   rate used). Colors: blue `#257de0`, orange `#f47230` (colorblind-safe pair).
@@ -118,6 +120,10 @@ new to deep learning and builds it step by step, one day-plan at a time.
   fast but background probs stall near 0.2, so the loss stays ~0.6).
 - `src/measure_memory.py`: a few timed `train_step`s per batch size; prints
   peak allocated/reserved memory, ms per step, img/s, epoch GPU time.
+- `src/analyze_errors.py`: `predict(model, loader, device)`, `score_image(pred,
+  mask)` (Dice, IoU, precision, recall, true/predicted area %); `main()` runs
+  on val only.
+- `tests/test_analyze_errors.py`: `score_image` by hand, empty prediction.
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
 - `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
   ln 2 BCE), edge cases, per-image mean, gradient signs.
@@ -164,6 +170,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
   in a numerically stable way.
 - Seeding: `seed_everything(SEED)` without `torch.use_deterministic_algorithms`
   (that would slow training down); runs match closely, not bit for bit.
+- Error analysis and every choice between models use val. The test split is
+  scored once, at the end, with the final model.
 - Smoke tests under `if __name__ == "__main__":` stay in the modules as quick
   sanity checks; they never run on import.
 
@@ -216,8 +224,20 @@ new to deep learning and builds it step by step, one day-plan at a time.
    runs gave identical logs to 4 decimals.
 9. Run the real training; save loss/Dice curves to `outputs/`.
 
-After Day 3 (README roadmap): test-split evaluation and prediction
-visualizations.
+### Error analysis of the first model (val, done)
+
+- Large polyps are the problem: mDice small 0.806, medium 0.885, large
+  (22-72% of the image) 0.738 with precision 0.97 but recall 0.65. The model
+  finds part of a large polyp and calls the rest background.
+- 78% of the wrong pixels are missed polyp, 84% of those lie in large polyps.
+  The model is confident there (66% have probability < 0.1); lowering the
+  threshold to 0.2 only gives 0.817 and hurts small polyps, so 0.5 stays.
+- Glare is not a main cause of false alarms (5% of false-alarm pixels are very
+  bright, 3.5% of correct background). False alarms are mostly rounded folds.
+- Only 21% of train polyps are this large. Candidate fixes: stronger zoom
+  augmentation (scale is only 0.9-1.1 now), then a pretrained encoder.
+
+Still open (README roadmap): test-split evaluation, once the model is final.
 
 Open suggestions, not yet acted on:
 - `requirements.txt` lists `opencv-python`, while albumentations pulls in
