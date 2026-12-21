@@ -1,5 +1,8 @@
 """Tests for one training step. Uses a tiny U-Net (base_channels=8) for speed."""
 
+import math
+
+import pytest
 import torch
 
 from losses import BCEDiceLoss
@@ -34,4 +37,24 @@ def test_step_changes_every_parameter():
 def test_loss_goes_down_on_the_same_batch():
     model, images, masks, optimizer = make_setup()
     losses = [train_step(model, images, masks, BCEDiceLoss(), optimizer) for _ in range(5)]
+    assert losses[-1] < losses[0]
+
+
+def test_bf16_flag_is_ignored_on_cpu():
+    # On the CPU the step runs in fp32 either way, so both give the same loss.
+    losses = []
+    for use_bf16 in (False, True):
+        model, images, masks, optimizer = make_setup()
+        losses.append(train_step(model, images, masks, BCEDiceLoss(), optimizer, use_bf16))
+    assert losses[0] == losses[1]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="bf16 autocast needs a CUDA GPU")
+def test_bf16_step_on_gpu_learns():
+    model, images, masks, optimizer = make_setup()
+    # .cuda() moves the parameters in place, so the optimizer still tracks them.
+    model, images, masks = model.cuda(), images.cuda(), masks.cuda()
+    losses = [train_step(model, images, masks, BCEDiceLoss(), optimizer, use_bf16=True)
+              for _ in range(5)]
+    assert all(math.isfinite(loss) for loss in losses)
     assert losses[-1] < losses[0]

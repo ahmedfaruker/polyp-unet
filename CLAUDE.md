@@ -54,15 +54,16 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
 | `python src/train.py` | Smoke test: one training step on a real train batch (loss before/after, gradients, GPU memory) |
-| `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~100 s); must print PASS |
-| `python -m pytest -v` | Metric, model, loss and training-step tests (36 tests) |
+| `python src/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
+| `python src/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
+| `python -m pytest -v` | Metric, model, loss and training-step tests (38 tests) |
 
 ## Code map
 
 - `src/config.py`: all constants (paths, `SEED=42`, split ratios,
   `IMAGE_SIZE=256`, `MASK_THRESHOLD=127`, `BATCH_SIZE=8`, `NUM_WORKERS=2`,
   ImageNet `MEAN`/`STD`, `OUTPUTS_DIR`, `BASE_CHANNELS=64`,
-  `LEARNING_RATE=1e-4`).
+  `LEARNING_RATE=1e-3`, `USE_BF16=True`).
   New constants go here.
 - `src/make_splits.py`: sorted IDs, shuffled with seed 42, split 800/100/100.
 - `src/transforms.py`: `get_train_transforms()` (resize, flips, RandomRotate90,
@@ -82,17 +83,22 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - `src/losses.py`: `soft_dice_loss(logits, target, smooth=1.0)` (sigmoid
   inside, per-image, `1 - mean Dice`) and `BCEDiceLoss(bce_weight, dice_weight)`
   (`nn.Module`, BCE + soft Dice, both weights 1 by default).
-- `src/train.py`: `train_step(model, images, masks, loss_fn, optimizer)`:
-  `model.train()`, forward, loss, `zero_grad`, `backward`, `step`; returns
-  the loss before the update as a float.
+- `src/train.py`: `train_step(model, images, masks, loss_fn, optimizer,
+  use_bf16=USE_BF16)`: `model.train()`, forward under bf16 `torch.autocast`
+  (CUDA only), loss in fp32 (`logits.float()`), `zero_grad`, `backward`,
+  `step`; returns the loss before the update as a float.
 - `src/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
   background probability; `OVERFIT_LR = 1e-3` (at 1e-4 Dice reaches ~0.99
   fast but background probs stall near 0.2, so the loss stays ~0.6).
+- `src/measure_memory.py`: a few timed `train_step`s per batch size; prints
+  peak allocated/reserved memory, ms per step, img/s, epoch GPU time.
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
 - `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
   ln 2 BCE), edge cases, per-image mean, gradient signs.
 - `tests/test_train.py`: `train_step` returns a float, changes every
-  parameter, lowers the loss on a repeated batch (base 8, 32x32).
+  parameter, lowers the loss on a repeated batch (base 8, 32x32); bf16 flag is
+  a no-op on the CPU; bf16 step on the GPU stays finite and learns (skipped
+  without CUDA).
 - `tests/test_model.py`: output shape (incl. non-square), size check,
   parameter count (31,037,633 at base 64), every parameter gets a gradient.
   Uses `base_channels=8` for speed.
@@ -115,6 +121,10 @@ new to deep learning and builds it step by step, one day-plan at a time.
   experiment, not a replacement.
 - `BASE_CHANNELS = 64` (the user's choice, matches the paper, 31.0M params).
   32 (7.8M) is a possible later comparison.
+- bf16 mixed precision (`USE_BF16 = True`) with `BATCH_SIZE = 8`: 1.75x faster
+  than fp32, half the memory. fp32 batch 16 does not fit (spills into shared
+  RAM, 18x slower). bf16 batch 16 is no faster than 8 (GPU already saturated);
+  it is a possible later comparison for quality, not speed.
 - Upsampling with `ConvTranspose2d`, as in the paper. Switch to bilinear
   upsampling + conv only if predictions show checkerboard artifacts.
 - The model returns logits, no sigmoid inside: `BCEWithLogitsLoss` applies it
@@ -127,8 +137,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - Day 1 (data and metrics): done, committed in `350c1e4`.
 - Day 2 (U-Net model, `src/model.py`, `tests/test_model.py`): done.
   Measured: inference on a val batch of 8 at base 64 peaks at ~1.1 GB of
-  GPU memory. Training (forward + backward + Adam) at batch 8 peaks at
-  ~3.0 GB.
+  GPU memory.
 
 ### Day 3 plan: training (`src/losses.py`, `src/train.py`)
 
@@ -141,16 +150,22 @@ new to deep learning and builds it step by step, one day-plan at a time.
 4. Measure training GPU memory at batch 8 and 16 (at base 64); decide
    `BATCH_SIZE`. If memory is tight: mixed precision (`torch.autocast`),
    smaller batch, or `BASE_CHANNELS = 32`.
+   Measured (5.1 GB free of 6 GB; Windows uses the rest):
+   fp32 batch 8: 3.95 GB reserved, 329 ms/step (33 s/epoch GPU time);
+   fp32 batch 16: 7.0 GB, spills into shared system RAM, 6 s/step (unusable);
+   bf16 autocast batch 8: 2.3 GB, 189 ms; batch 16: 4.1 GB, 362 ms (same img/s).
+   Decided: bf16 + batch 8 (done). Overfit check with bf16 still PASS
+   (loss 0.027, Dice 0.996, 59 s instead of 103 s).
 5. `train_one_epoch()`: loop over the train loader with a tqdm progress bar;
    returns the mean loss.
 6. `evaluate()`: val loss, mDice, mIoU (`model.eval()`, `torch.no_grad()`,
-   sigmoid, threshold 0.5).
+   sigmoid, threshold 0.5). Forward under the same bf16 autocast as training.
 7. Full loop over epochs: per-epoch log line, save the best checkpoint by
    val mDice to `checkpoints/` (already in `.gitignore`). New constants
    (`LEARNING_RATE`, `NUM_EPOCHS`, `CHECKPOINTS_DIR`) go in `config.py`.
 8. Learning-rate scheduler (e.g. `ReduceLROnPlateau`) and seeding for
-   reproducibility. Revisit `LEARNING_RATE`: 1e-3 was stable and much faster
-   than 1e-4 in the overfit check (step 3).
+   reproducibility. `LEARNING_RATE` set to 1e-3 (stable and ~10x faster than
+   1e-4 in the overfit check, step 3); the scheduler lowers it later.
 9. Run the real training; save loss/Dice curves to `outputs/`.
 
 After Day 3 (README roadmap): test-split evaluation and prediction

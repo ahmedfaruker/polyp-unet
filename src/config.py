@@ -42,7 +42,14 @@ STD = (0.229, 0.224, 0.225)
 BASE_CHANNELS = 64
 
 # --- Training ---
-# How big a step the optimizer takes on each update. 1e-4 is a common,
-# safe starting point for Adam on segmentation (Adam's default 1e-3 can
-# be unstable on a from-scratch U-Net).
-LEARNING_RATE = 1e-4
+# How big a step the optimizer takes on each update. Adam moves every
+# parameter by roughly this much per step. 1e-3 (Adam's default) was stable
+# in the single-batch overfit check and ~10x faster than 1e-4; a scheduler
+# will lower it once the val score stops improving.
+LEARNING_RATE = 1e-3
+
+# bf16 mixed precision: the heavy GPU operations (convolutions) run in 16-bit,
+# weights, optimizer updates and the loss stay in 32-bit. Measured at batch 8:
+# 2.3 GB instead of 3.95 GB, 186 ms instead of 329 ms per step. bf16 has the
+# same range as fp32, so no GradScaler is needed (unlike fp16). GPU only.
+USE_BF16 = True

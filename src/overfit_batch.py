@@ -20,10 +20,10 @@ from train import train_step
 
 NUM_STEPS = 300
 LOG_EVERY = 25
-# Higher than config.LEARNING_RATE (1e-4) on purpose. With 1e-4 the wiring
-# is visibly fine (Dice ~0.99 by step 50), but the background probabilities
-# only crawl down to ~0.2, so the soft losses stay high for hundreds of steps.
-# This check is about wiring, not about the best learning rate.
+# Fixed here, independent of config.LEARNING_RATE, so the PASS threshold
+# stays valid if the training rate changes. 1e-4 is too slow for 300 steps:
+# Dice reaches ~0.99 by step 50, but the background probabilities only crawl
+# down to ~0.2, so the soft losses stay high for hundreds of steps.
 OVERFIT_LR = 1e-3
 
 

@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-from config import LEARNING_RATE
+from config import LEARNING_RATE, USE_BF16
 
 
 def train_step(
@@ -12,11 +12,15 @@ def train_step(
     masks: torch.Tensor,
     loss_fn: nn.Module,
     optimizer: torch.optim.Optimizer,
+    use_bf16: bool = USE_BF16,
 ) -> float:
     """One optimization step on one batch. Returns the loss before the update.
 
     The four lines every PyTorch training loop is built on:
     forward -> loss -> backward -> step.
+
+    use_bf16: run the forward pass in bf16 mixed precision. Only takes effect
+    on a CUDA GPU; on the CPU the step always runs in fp32.
     """
     # train(): BatchNorm uses the current batch's statistics (and updates
     # its running averages). The opposite of the model.eval() used for inference.
@@ -24,12 +28,19 @@ def train_step(
 
     # 1. Forward: the model makes its prediction. PyTorch records every
     #    operation along the way, so it can trace the loss back later.
-    logits = model(images)
+    #    Inside autocast, convolutions run in bf16 (half the memory, faster
+    #    on the GPU); the weights themselves stay fp32.
+    bf16 = use_bf16 and images.device.type == "cuda"
+    with torch.autocast(device_type=images.device.type, dtype=torch.bfloat16, enabled=bf16):
+        logits = model(images)
 
     # 2. Loss: one number that says how wrong the prediction is.
-    loss = loss_fn(logits, masks)
+    #    Computed in fp32, outside autocast: it sums over many pixels,
+    #    where bf16's ~3 significant digits would lose precision.
+    loss = loss_fn(logits.float(), masks)
 
-    # 3. Backward: compute the gradient of the loss with respect to every
+    # 3. Backward (runs in the same precision as the forward pass):
+    #    compute the gradient of the loss with respect to every
     #    parameter and store it in param.grad. Gradients add up across
     #    backward() calls, so the old ones are cleared first.
     optimizer.zero_grad()
@@ -52,7 +63,7 @@ if __name__ == "__main__":
 
     torch.manual_seed(0)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"device: {device}")
+    print(f"device: {device} | bf16: {USE_BF16 and device.type == 'cuda'}")
 
     images, masks = next(iter(get_dataloader("train")))
     images, masks = images.to(device), masks.to(device)
