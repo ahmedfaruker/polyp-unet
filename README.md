@@ -141,9 +141,10 @@ data/      split files; the dataset itself goes to data/raw/ (not tracked)
 outputs/   scores, training curves and example predictions of each run
 ```
 
-## Data terms and references
+## License and references
 
-Kvasir-SEG may be used for research and educational purposes only; commercial
+The code is released under the [MIT License](LICENSE). It does not cover the
+dataset: Kvasir-SEG may be used for research and educational purposes only; commercial
 use needs written permission from its authors (see the
 [dataset page](https://datasets.simula.no/kvasir-seg/)). The example images in
 `outputs/` come from this dataset.
