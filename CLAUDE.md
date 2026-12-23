@@ -62,14 +62,16 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python scripts/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
 | `python scripts/analyze_errors.py --name NAME` | Error analysis of `checkpoints/NAME.pt` on val: scores by polyp size; `val_worst.png`, `val_median.png`, `val_scores.csv` in `outputs/NAME/` |
 | `python scripts/score_test_split.py --name resnet34_352` | Final score of the finished model on the test split, with 95% intervals; `test_scores.csv` in `outputs/NAME/`. Run once |
-| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (55 tests) |
+| `python scripts/predict.py IMAGE [--name NAME]` | Mark the polyp in any image file with the final model; writes `outputs/predictions/IMAGE.png` (ignored by git) |
+| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (59 tests) |
 
 ## Code map
 
 - `src/config.py`: all constants (paths, `SEED=42`, split ratios,
   `IMAGE_SIZE=256`, `MASK_THRESHOLD=127`, `BATCH_SIZE=8`, `NUM_WORKERS=2`,
   ImageNet `MEAN`/`STD`, `OUTPUTS_DIR`, `BASE_CHANNELS=64`,
-  `LEARNING_RATE=1e-3`, `USE_BF16=True`, `CHECKPOINTS_DIR`, `NUM_EPOCHS=50`,
+  `LEARNING_RATE=1e-3`, `USE_BF16=True`, `CHECKPOINTS_DIR`,
+  `FINAL_RUN="resnet34_352"`, `NUM_EPOCHS=50`,
   `LR_PATIENCE=5`, `LR_FACTOR=0.5`, `MIN_LR=1e-6`).
   New constants go here.
 - `scripts/make_splits.py`: sorted IDs, shuffled with seed 42, split 800/100/100.
@@ -134,6 +136,14 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `predict` and `score_image`), `bootstrap_interval(values)` (95% interval of
   the mean), `main()` runs on test only. Kept separate from `analyze_errors.py`
   because the jobs differ (the user's choice).
+- `scripts/predict.py`: `read_image`/`save_image` (through bytes: `cv2.imread`
+  fails on Windows paths with Turkish letters), `predict_mask(model, image,
+  image_size, device)` (logits resized to the original size, then threshold),
+  drawn by `viz.mark_polyp`. Checked: val mDice 0.909 at original size. All
+  training images contain a polyp, so it false-alarms without one: marked
+  something in 11 of 27 polyp-free crops of val images.
+- `tests/test_predict.py`: mask size and place with a fake model, marking,
+  Turkish path round trip, non-image file.
 - `tests/test_score_test_split.py`: bootstrap interval against known cases.
 - `tests/test_analyze_errors.py`: `score_image` by hand, empty prediction.
 - `tests/test_transforms.py`: shapes, binary masks, mask stays aligned with the

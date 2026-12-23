@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import cv2
 import matplotlib
 
 matplotlib.use("Agg")  # render to file only, never open a window
@@ -35,6 +36,18 @@ def overlay_mask(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
     polyp = mask.astype(bool)
     blended[polyp] = (1 - MASK_ALPHA) * image[polyp] + MASK_ALPHA * color
     return blended
+
+
+def mark_polyp(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Copy of an (H, W, 3) uint8 image with the mask lightly tinted and outlined in green."""
+    green = tuple(int(255 * c) for c in MASK_COLOR)
+    marked = image.copy()
+    # Lighter than overlay_mask: the tissue under the mark must stay visible.
+    marked[mask] = (0.8 * image[mask] + 0.2 * np.array(green)).astype(np.uint8)
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    # Thicker line on larger images, so it looks the same when shown on a screen.
+    thickness = max(2, round(max(mask.shape) / 250))
+    return cv2.drawContours(marked, contours, -1, green, thickness)
 
 
 def save_batch_overlay(images: torch.Tensor, masks: torch.Tensor, path: Path) -> None:

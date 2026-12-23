@@ -12,6 +12,8 @@ SPLITS_DIR = DATA_DIR / "splits"
 OUTPUTS_DIR = ROOT / "outputs"
 # Saved model weights (large binaries, ignored by git).
 CHECKPOINTS_DIR = ROOT / "checkpoints"
+# The run chosen as the final model; scripts/predict.py uses it by default.
+FINAL_RUN = "resnet34_352"
 
 # --- Split ---
 SEED = 42

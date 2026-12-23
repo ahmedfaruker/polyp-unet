@@ -24,6 +24,8 @@ __pycache__/
 checkpoints/
 # Quick tries: python scripts/train.py --name try --epochs 3
 outputs/try/
+# Results of scripts/predict.py: made from the user's own images.
+outputs/predictions/
 # Experiment logs.
 runs/
 wandb/

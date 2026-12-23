@@ -156,12 +156,18 @@ Run everything from the project root, with the virtual environment active.
 | `python scripts/train.py --name resnet34_352 --model resnet34 --lr 1e-4 --image-size 352` | The pretrained network on larger inputs (352×352 instead of 256×256) |
 | `python scripts/analyze_errors.py --name baseline` | Scores every val image, groups them by polyp size and draws the worst ones |
 | `python scripts/score_test_split.py --name resnet34_352` | The final score: runs the finished model on the test split, once |
+| `python scripts/predict.py path/to/image.jpg` | Marks the polyp in your own image and saves the result to `outputs/predictions/` (needs `checkpoints/resnet34_352.pt`; `--name` picks another run) |
 | `python scripts/overfit_batch.py` | Sanity check: the model must be able to memorize one batch |
 | `python scripts/measure_memory.py` | GPU memory and speed per batch size, fp32 vs bf16 |
 | `python scripts/make_splits.py` | Regenerates the split files (same result every time) |
 | `python -m pytest -v` | Runs the tests |
 
 `--name` identifies a run. Training again with the same name overwrites it.
+
+**Limits of `predict.py`.** This is a learning project, not a medical device.
+Every Kvasir-SEG image contains a polyp, so the model never learned what an
+image without one looks like: in a rough check on 27 polyp-free crops of
+validation images it still marked something in 11.
 
 Most modules in `src/` can also be run directly as quick checks:
 
@@ -194,6 +200,7 @@ polyp-unet/
 │   ├── train.py
 │   ├── analyze_errors.py
 │   ├── score_test_split.py
+│   ├── predict.py
 │   ├── overfit_batch.py
 │   └── measure_memory.py
 ├── tests/
@@ -255,3 +262,4 @@ polyp-unet/
 - [x] Control: the same ResNet34 network without pretrained weights
 - [x] Experiment: larger input (352×352): small gain
 - [x] Final evaluation on the test split: mDice 0.908, mIoU 0.853
+- [x] Script to mark the polyp in any image
