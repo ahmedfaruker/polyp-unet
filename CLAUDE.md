@@ -57,7 +57,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python scripts/train.py --name NAME [--epochs N] [--model unet\|resnet34] [--no-pretrained] [--lr X]` | Train (default `NUM_EPOCHS`, ~19 min): best val-mDice weights to `checkpoints/NAME.pt`, history and curves to `outputs/NAME/`; `--name try --epochs 3` is a ~1 min check |
+| `python scripts/train.py --name NAME [--epochs N] [--model unet\|resnet34] [--no-pretrained] [--lr X] [--image-size N]` | Train (default `NUM_EPOCHS`, ~19 min): best val-mDice weights to `checkpoints/NAME.pt`, history and curves to `outputs/NAME/`; `--name try --epochs 3` is a ~1 min check |
 | `python scripts/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python scripts/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
 | `python scripts/analyze_errors.py --name NAME` | Error analysis of `checkpoints/NAME.pt` on val: scores by polyp size; `val_worst.png`, `val_median.png`, `val_scores.csv` in `outputs/NAME/` |
@@ -115,10 +115,10 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `fit(model, train_loader, val_loader, loss_fn, optimizer, device,
   num_epochs, checkpoint_path, scheduler=None, use_bf16, model_name)`: per-epoch log
   line (with lr), steps the scheduler on val mDice, saves
-  `{epoch, model_name, model_state, val_loss, val_dice, val_iou}` whenever val mDice
+  `{epoch, model_name, image_size, model_state, val_loss, val_dice, val_iou}` whenever val mDice
   improves, returns the history (list of dicts incl. `lr`) for plotting.
   `seed_everything(seed)`: Python, NumPy and torch (CPU + GPU) RNGs.
-- `scripts/train.py`: `--name`, `--epochs`, `--model`, `--no-pretrained` (resnet34 only), `--lr`; `seed_everything(SEED)`, Adam +
+- `scripts/train.py`: `--name`, `--epochs`, `--model`, `--no-pretrained` (resnet34 only), `--lr`, `--image-size` (multiple of 32); `seed_everything(SEED)`, Adam +
   `ReduceLROnPlateau(mode="max")`, `fit` on a fresh UNet, writes the history
   and curves, then reloads the checkpoint into a new model and re-scores val.
 - `scripts/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
@@ -257,6 +257,25 @@ new to deep learning and builds it step by step, one day-plan at a time.
   small +0.105, medium +0.064, large +0.031 (CI includes 0). Architecture + lr
   +0.020 (-0.009 to 0.046, not clear), but large +0.065 (0.034 to 0.098).
 - Limits: one seed per run; lr 1e-4 was tuned only for the pretrained network.
+
+### Larger input (run `resnet34_352`, done)
+
+- `python scripts/train.py --name resnet34_352 --model resnet34 --lr 1e-4 --image-size 352`.
+  Only change from `resnet34`: input 352 instead of 256 (352 is common in the
+  polyp literature). `analyze_errors.py` reads the size from the checkpoint
+  (missing = 256).
+- Scores at 256 and 352 are comparable: `resnet34` gets 0.8971 / 0.8977 / 0.8984
+  against val masks at 256 / 352 / original resolution.
+- Best epoch 35: val mDice 0.9077, mIoU 0.8528, 10.6 min, ~1.4 GB GPU memory.
+  By size: small 0.924, medium 0.949, large 0.849 (precision 0.959, recall
+  0.814). 3 images have Dice < 0.5 (256: 6), all large.
+- Paired gain over `resnet34` +0.011 (bootstrap 95% CI -0.007 to 0.032): not
+  confirmed. One image (0.20 -> 0.90) gives most of it, +0.004 without it. In
+  favor: the mean val mDice of epochs 31-50 is 0.901 vs 0.888.
+- The large-polyp failure is not a lack of detail: the model still finds the
+  prominent part and calls the flat rest background.
+- Suggested as the final model (best on val, no size group clearly worse);
+  the user has not decided yet.
 
 Still open (README roadmap): the test-split evaluation, once the user has
 declared the model final.

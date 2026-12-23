@@ -4,6 +4,7 @@ Run: python scripts/train.py --name baseline        (NUM_EPOCHS from config.py)
      python scripts/train.py --name try --epochs 3  (a quick try)
      python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4
      python scripts/train.py --name resnet34_scratch --model resnet34 --no-pretrained --lr 1e-4
+     python scripts/train.py --name resnet34_352 --model resnet34 --lr 1e-4 --image-size 352
 
 Writes checkpoints/<name>.pt, outputs/<name>/history.json and
 outputs/<name>/training_curves.png.
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from config import (
     CHECKPOINTS_DIR,
+    IMAGE_SIZE,
     LEARNING_RATE,
     LR_FACTOR,
     LR_PATIENCE,
@@ -51,18 +53,23 @@ def main() -> None:
                         help="start resnet34 from random weights instead of ImageNet ones")
     parser.add_argument("--lr", type=float, default=LEARNING_RATE,
                         help=f"starting learning rate (default: {LEARNING_RATE} from config.py)")
+    parser.add_argument("--image-size", type=int, default=IMAGE_SIZE,
+                        help=f"input height and width, a multiple of 32 (default: {IMAGE_SIZE} from config.py)")
     args = parser.parse_args()
+    # The encoder halves the image 5 times (2^5 = 32); every half must be whole.
+    if args.image_size < 32 or args.image_size % 32 != 0:
+        parser.error(f"--image-size must be a multiple of 32, got {args.image_size}")
     if args.no_pretrained and args.model == "unet":
         parser.error("--no-pretrained needs --model resnet34: unet always starts random")
     weights = "random" if args.no_pretrained or args.model == "unet" else "imagenet encoder"
 
     seed_everything(SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    train_loader = get_dataloader("train")
-    val_loader = get_dataloader("val")
+    train_loader = get_dataloader("train", image_size=args.image_size)
+    val_loader = get_dataloader("val", image_size=args.image_size)
     checkpoint_path = CHECKPOINTS_DIR / f"{args.name}.pt"
     run_dir = OUTPUTS_DIR / args.name
-    print(f"run: {args.name} | model: {args.model} ({weights}) | lr: {args.lr:g} | device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
+    print(f"run: {args.name} | model: {args.model} ({weights}) | input: {args.image_size}x{args.image_size} | lr: {args.lr:g} | device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
           f"train {len(train_loader.dataset)}, val {len(val_loader.dataset)} images | "
           f"{args.epochs} epochs | seed {SEED}")
 
@@ -76,7 +83,8 @@ def main() -> None:
     )
 
     history = fit(model, train_loader, val_loader, loss_fn, optimizer, device,
-                  args.epochs, checkpoint_path, scheduler, model_name=args.model)
+                  args.epochs, checkpoint_path, scheduler, model_name=args.model,
+                  image_size=args.image_size)
 
     # Keep the numbers (to re-plot or compare runs later) and the picture.
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,15 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset, get_worker_info
 
-from config import BATCH_SIZE, IMAGES_DIR, MASK_THRESHOLD, MASKS_DIR, NUM_WORKERS, SPLITS_DIR
+from config import (
+    BATCH_SIZE,
+    IMAGE_SIZE,
+    IMAGES_DIR,
+    MASK_THRESHOLD,
+    MASKS_DIR,
+    NUM_WORKERS,
+    SPLITS_DIR,
+)
 from transforms import get_eval_transforms, get_train_transforms
 
 
@@ -79,10 +87,14 @@ def get_dataloader(
     split: str,
     batch_size: int = BATCH_SIZE,
     num_workers: int = NUM_WORKERS,
+    image_size: int = IMAGE_SIZE,
 ) -> DataLoader:
-    """Build the DataLoader for a split, with the right transforms for it."""
+    """Build the DataLoader for a split, with the right transforms for it.
+
+    Images and masks are resized to image_size x image_size.
+    """
     is_train = split == "train"
-    transform = get_train_transforms() if is_train else get_eval_transforms()
+    transform = get_train_transforms(image_size) if is_train else get_eval_transforms(image_size)
     # Without workers (num_workers=0) the main process augments: seed the
     # pipeline from torch's seed so that seeding torch makes it reproducible.
     transform.set_random_seed(torch.initial_seed() % 2**32)

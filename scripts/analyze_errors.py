@@ -92,14 +92,17 @@ def main() -> None:
     checkpoint = torch.load(checkpoint_path, map_location=device)
     model = load_model(checkpoint, device)
 
-    loader = get_dataloader("val")
+    # Feed the size the model was trained on. Checkpoints from before the size
+    # was stored were all trained at 256.
+    image_size = checkpoint.get("image_size", 256)
+    loader = get_dataloader("val", image_size=image_size)
     images, masks, preds = predict(model, loader, device)
     # Val is not shuffled, so row i of the predictions belongs to ids[i].
     rows = [{"index": i, "id": image_id, **score_image(preds[i], masks[i])}
             for i, image_id in enumerate(loader.dataset.ids)]
 
     mean_dice = sum(r["dice"] for r in rows) / len(rows)
-    print(f"checkpoint: epoch {checkpoint['epoch']}, val mDice {checkpoint['val_dice']:.4f} | "
+    print(f"checkpoint: epoch {checkpoint['epoch']}, input {image_size}x{image_size}, val mDice {checkpoint['val_dice']:.4f} | "
           f"recomputed here: {mean_dice:.4f}\n")
 
     print("How many images fall in each Dice range:")

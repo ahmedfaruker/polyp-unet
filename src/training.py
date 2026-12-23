@@ -13,7 +13,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from config import USE_BF16
+from config import IMAGE_SIZE, USE_BF16
 from metrics import dice_score, iou_score
 
 
@@ -168,6 +168,7 @@ def fit(
     scheduler: torch.optim.lr_scheduler.ReduceLROnPlateau | None = None,
     use_bf16: bool = USE_BF16,
     model_name: str = "unet",
+    image_size: int = IMAGE_SIZE,
 ) -> list[dict[str, float]]:
     """Train for num_epochs, scoring on val after each one.
 
@@ -179,7 +180,8 @@ def fit(
     lowers the learning rate when that stops improving.
 
     model_name is stored in the checkpoint, so model.load_model knows which
-    model to build before it loads the weights.
+    model to build before it loads the weights. image_size is stored too, so
+    the model is later fed images of the size it was trained on.
 
     Returns one dict per epoch: epoch, lr, train_loss, val_loss, val_dice,
     val_iou, seconds. Used later to plot the training curves.
@@ -208,6 +210,7 @@ def fit(
                 {
                     "epoch": epoch,
                     "model_name": model_name,
+                    "image_size": image_size,
                     "model_state": model.state_dict(),
                     "val_loss": val["loss"],
                     "val_dice": val["dice"],

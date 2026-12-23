@@ -117,7 +117,8 @@ def test_fit_logs_every_epoch_and_saves_the_best(tmp_path):
     checkpoint_path = tmp_path / "sub" / "best.pt"  # folder is created by fit
 
     history = fit(model, loader, loader, BCEDiceLoss(), optimizer,
-                  torch.device("cpu"), num_epochs=3, checkpoint_path=checkpoint_path)
+                  torch.device("cpu"), num_epochs=3, checkpoint_path=checkpoint_path,
+                  image_size=32)
 
     assert [h["epoch"] for h in history] == [1, 2, 3]
     assert set(history[0]) == {"epoch", "lr", "train_loss", "val_loss", "val_dice",
@@ -128,6 +129,7 @@ def test_fit_logs_every_epoch_and_saves_the_best(tmp_path):
     best = max(history, key=lambda h: h["val_dice"])
     assert checkpoint["epoch"] == best["epoch"]
     assert checkpoint["val_dice"] == pytest.approx(best["val_dice"])
+    assert checkpoint["image_size"] == 32  # analyze_errors.py resizes to this
 
     # The saved weights load into a fresh model of the same shape.
     UNet(base_channels=8).load_state_dict(checkpoint["model_state"])

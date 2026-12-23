@@ -5,19 +5,20 @@ Polyp segmentation in colonoscopy images with a U-Net, trained on the
 
 **Status:** a U-Net written from scratch (the baseline) and a U-Net with a
 pretrained ResNet34 encoder are trained and compared on the validation split,
-with a control run that shows what the pretraining brings. Next: a single
-final score on the test split.
+with a control run that shows what the pretraining brings and a run on larger
+inputs. Next: a single final score on the test split.
 
 ## Results
 
 | Run | Val mDice | Val mIoU | Training |
 |-----|----------:|---------:|----------|
-| **resnet34** (U-Net with an ImageNet-pretrained ResNet34 encoder) | **0.897** | **0.840** | 50 epochs, 7 min on an RTX 3060 Laptop |
+| **resnet34_352** (resnet34 on 352×352 inputs) | **0.908** | **0.853** | 50 epochs, 11 min on an RTX 3060 Laptop |
+| resnet34 (U-Net with an ImageNet-pretrained ResNet34 encoder) | 0.897 | 0.840 | 50 epochs, 7 min |
 | resnet34_scratch (the same network, random weights) | 0.830 | 0.752 | 50 epochs, 6 min |
 | baseline (U-Net from scratch) | 0.811 | 0.719 | 50 epochs, 19 min |
 | zoom (baseline + random zoom up to 2×) | 0.676 | 0.558 | 50 epochs, 20 min |
 
-These are validation scores, and the best epoch was picked on the same images,
+All runs except resnet34_352 use 256×256 inputs. These are validation scores, and the best epoch was picked on the same images,
 so they are slightly optimistic. The test split has not been used yet.
 
 ![Training curves of resnet34](outputs/resnet34/training_curves.png)
@@ -46,6 +47,15 @@ training runs is not included, and 1e-4 was tuned only for the pretrained one.
 
 *The 12 worst validation images. Green: found, blue: missed, yellow: false
 alarm. [Typical predictions](outputs/resnet34/val_median.png) look much better.*
+
+**Larger input.** At 352×352 mDice rises from 0.897 to 0.908: small 0.924,
+medium 0.949, large 0.849. This is a small gain that 100 images cannot confirm
+(95% bootstrap interval −0.007 to 0.032), and most of it comes from a single
+image that went from 0.20 to 0.90. Three images instead of six have Dice below
+0.5. The remaining failures are the same as before: large, flat polyps of which
+only the most prominent part is found
+([worst](outputs/resnet34_352/val_worst.png),
+[typical](outputs/resnet34_352/val_median.png) predictions).
 
 **Where the baseline fails.** Large polyps are the main weakness: the model
 finds a part of them and calls the rest background (high precision, low
@@ -120,6 +130,7 @@ Run everything from the project root, with the virtual environment active.
 | `python scripts/train.py --name try --epochs 3` | A quick try, about 1 minute |
 | `python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4` | Trains a U-Net with a ResNet34 encoder pretrained on ImageNet (downloads the weights the first time) |
 | `python scripts/train.py --name resnet34_scratch --model resnet34 --no-pretrained --lr 1e-4` | The same network from random weights, to measure what the pretraining brings |
+| `python scripts/train.py --name resnet34_352 --model resnet34 --lr 1e-4 --image-size 352` | The pretrained network on larger inputs (352×352 instead of 256×256) |
 | `python scripts/analyze_errors.py --name baseline` | Scores every val image, groups them by polyp size and draws the worst ones |
 | `python scripts/overfit_batch.py` | Sanity check: the model must be able to memorize one batch |
 | `python scripts/measure_memory.py` | GPU memory and speed per batch size, fp32 vs bf16 |
@@ -169,8 +180,8 @@ polyp-unet/
 
 ## Implementation notes
 
-- **Preprocessing.** Images are resized to 256×256 and normalized with
-  ImageNet statistics.
+- **Preprocessing.** Images are resized to 256×256 (`--image-size` changes
+  this) and normalized with ImageNet statistics.
 - **Augmentation (train only).** Flips, 90° rotations, a small affine
   transform (±10% scale, ±15° rotation, ±5% shift) and brightness/contrast
   jitter. Hue is left untouched because tissue color carries diagnostic
@@ -217,4 +228,5 @@ polyp-unet/
 - [x] Experiment: stronger zoom augmentation (did not help)
 - [x] Comparison with a pretrained encoder
 - [x] Control: the same ResNet34 network without pretrained weights
+- [x] Experiment: larger input (352×352): small gain
 - [ ] Final evaluation on the test split
