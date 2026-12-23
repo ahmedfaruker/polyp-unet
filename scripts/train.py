@@ -3,6 +3,7 @@
 Run: python scripts/train.py --name baseline        (NUM_EPOCHS from config.py)
      python scripts/train.py --name try --epochs 3  (a quick try)
      python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4
+     python scripts/train.py --name resnet34_scratch --model resnet34 --no-pretrained --lr 1e-4
 
 Writes checkpoints/<name>.pt, outputs/<name>/history.json and
 outputs/<name>/training_curves.png.
@@ -46,9 +47,14 @@ def main() -> None:
                         help=f"number of epochs (default: {NUM_EPOCHS} from config.py)")
     parser.add_argument("--model", choices=MODEL_NAMES, default="unet",
                         help="unet: from scratch (default); resnet34: pretrained encoder")
+    parser.add_argument("--no-pretrained", action="store_true",
+                        help="start resnet34 from random weights instead of ImageNet ones")
     parser.add_argument("--lr", type=float, default=LEARNING_RATE,
                         help=f"starting learning rate (default: {LEARNING_RATE} from config.py)")
     args = parser.parse_args()
+    if args.no_pretrained and args.model == "unet":
+        parser.error("--no-pretrained needs --model resnet34: unet always starts random")
+    weights = "random" if args.no_pretrained or args.model == "unet" else "imagenet encoder"
 
     seed_everything(SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -56,11 +62,11 @@ def main() -> None:
     val_loader = get_dataloader("val")
     checkpoint_path = CHECKPOINTS_DIR / f"{args.name}.pt"
     run_dir = OUTPUTS_DIR / args.name
-    print(f"run: {args.name} | model: {args.model} | device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
+    print(f"run: {args.name} | model: {args.model} ({weights}) | lr: {args.lr:g} | device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
           f"train {len(train_loader.dataset)}, val {len(val_loader.dataset)} images | "
           f"{args.epochs} epochs | seed {SEED}")
 
-    model = build_model(args.model).to(device)
+    model = build_model(args.model, pretrained=not args.no_pretrained).to(device)
     loss_fn = BCEDiceLoss()
     # Adam gets the list of parameters it is allowed to change.
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)

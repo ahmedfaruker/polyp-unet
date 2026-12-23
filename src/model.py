@@ -143,7 +143,8 @@ def build_model(name: str, pretrained: bool = True) -> nn.Module:
                 that already learned to classify 1.2 million ImageNet photos.
                 Its upsampling half (the decoder) still starts random.
 
-    pretrained=False skips the ImageNet weights. Use it when a checkpoint is
+    pretrained=False skips the ImageNet weights, so every weight starts random.
+    Use it to measure what the ImageNet weights bring, or when a checkpoint is
     loaded right after, which overwrites every weight anyway.
     """
     if name == "unet":

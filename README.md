@@ -4,8 +4,8 @@ Polyp segmentation in colonoscopy images with a U-Net, trained on the
 [Kvasir-SEG](https://datasets.simula.no/kvasir-seg/) dataset.
 
 **Status:** a U-Net written from scratch (the baseline) and a U-Net with a
-pretrained ResNet34 encoder are trained and compared on the validation split.
-Next: the same ResNet34 network without pretrained weights, then a single
+pretrained ResNet34 encoder are trained and compared on the validation split,
+with a control run that shows what the pretraining brings. Next: a single
 final score on the test split.
 
 ## Results
@@ -13,6 +13,7 @@ final score on the test split.
 | Run | Val mDice | Val mIoU | Training |
 |-----|----------:|---------:|----------|
 | **resnet34** (U-Net with an ImageNet-pretrained ResNet34 encoder) | **0.897** | **0.840** | 50 epochs, 7 min on an RTX 3060 Laptop |
+| resnet34_scratch (the same network, random weights) | 0.830 | 0.752 | 50 epochs, 6 min |
 | baseline (U-Net from scratch) | 0.811 | 0.719 | 50 epochs, 19 min |
 | zoom (baseline + random zoom up to 2×) | 0.676 | 0.558 | 50 epochs, 20 min |
 
@@ -23,17 +24,23 @@ so they are slightly optimistic. The test split has not been used yet.
 
 **Pretrained encoder.** mDice by polyp size, on the same 100 validation images:
 
-| Polyp size (% of image) | Images | baseline | resnet34 | resnet34 recall |
-|-------------------------|-------:|---------:|---------:|----------------:|
-| small (0.7–10.0%)   | 33 | 0.806 | 0.906 | 0.944 |
-| medium (10.1–21.8%) | 34 | 0.885 | 0.950 | 0.946 |
-| large (22.4–71.7%)  | 33 | 0.738 | 0.834 | 0.800 |
+| Polyp size (% of image) | Images | baseline | resnet34_scratch | resnet34 | resnet34 recall |
+|-------------------------|-------:|---------:|-----------------:|---------:|----------------:|
+| small (0.7–10.0%)   | 33 | 0.806 | 0.801 | 0.906 | 0.944 |
+| medium (10.1–21.8%) | 34 | 0.885 | 0.886 | 0.950 | 0.946 |
+| large (22.4–71.7%)  | 33 | 0.738 | 0.803 | 0.834 | 0.800 |
 
-It is better in every group. Large polyps remain the weak spot: 5 of the 6
+resnet34 is better in every group. Large polyps remain the weak spot: 5 of the 6
 images with Dice below 0.5 are large polyps of which only a part is found.
-The two runs differ in the pretrained weights, the architecture and the
-learning rate (1e-4 instead of 1e-3), so the gain cannot be credited to the
-weights alone yet.
+
+**What the pretraining brings.** resnet34 and resnet34_scratch differ only in
+the starting weights of the encoder. Those weights account for +0.067 of the
++0.086 mDice gain over the baseline (95% bootstrap interval over the images:
+0.035 to 0.103), mostly on small and medium polyps. The rest, +0.020, comes
+from the different architecture and learning rate (1e-4 instead of 1e-3); it
+is not clearly different from zero overall (−0.009 to 0.046), but it is on
+large polyps (+0.065). Each network was trained once, so the variation between
+training runs is not included, and 1e-4 was tuned only for the pretrained one.
 
 ![The 12 worst validation images of resnet34](outputs/resnet34/val_worst.png)
 
@@ -112,6 +119,7 @@ Run everything from the project root, with the virtual environment active.
 | `python scripts/train.py --name baseline` | Trains for 50 epochs and keeps the best one by val mDice in `checkpoints/baseline.pt`; history and curves go to `outputs/baseline/` |
 | `python scripts/train.py --name try --epochs 3` | A quick try, about 1 minute |
 | `python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4` | Trains a U-Net with a ResNet34 encoder pretrained on ImageNet (downloads the weights the first time) |
+| `python scripts/train.py --name resnet34_scratch --model resnet34 --no-pretrained --lr 1e-4` | The same network from random weights, to measure what the pretraining brings |
 | `python scripts/analyze_errors.py --name baseline` | Scores every val image, groups them by polyp size and draws the worst ones |
 | `python scripts/overfit_batch.py` | Sanity check: the model must be able to memorize one batch |
 | `python scripts/measure_memory.py` | GPU memory and speed per batch size, fp32 vs bf16 |
@@ -208,5 +216,5 @@ polyp-unet/
 - [x] Error analysis on the validation split
 - [x] Experiment: stronger zoom augmentation (did not help)
 - [x] Comparison with a pretrained encoder
-- [ ] Control: the same ResNet34 network without pretrained weights
+- [x] Control: the same ResNet34 network without pretrained weights
 - [ ] Final evaluation on the test split
