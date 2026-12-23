@@ -3,12 +3,30 @@
 Polyp segmentation in colonoscopy images with a U-Net, trained on the
 [Kvasir-SEG](https://datasets.simula.no/kvasir-seg/) dataset.
 
-**Status:** a U-Net written from scratch (the baseline) and a U-Net with a
-pretrained ResNet34 encoder are trained and compared on the validation split,
-with a control run that shows what the pretraining brings and a run on larger
-inputs. Next: a single final score on the test split.
+**Final result:** mDice **0.908** and mIoU **0.853** on the 100 test images,
+with a pretrained ResNet34 encoder and 352×352 inputs. A U-Net written from
+scratch is the baseline.
 
 ## Results
+
+### Test split
+
+Scored once, with the final model (resnet34_352), after all choices were made
+on the validation split:
+
+| Metric | Test | 95% interval | Val |
+|--------|-----:|-------------:|----:|
+| mDice     | **0.908** | 0.878–0.933 | 0.908 |
+| mIoU      | **0.853** | 0.818–0.884 | 0.853 |
+| Precision | 0.911 | 0.876–0.940 | 0.946 |
+| Recall    | 0.926 | 0.897–0.947 | 0.900 |
+
+The interval is a bootstrap over the images. 78 of the 100 images reach a Dice
+of 0.9 or more, 3 stay below 0.5: one small polyp is missed completely, and in
+the other two the model marks far more than the polyp. See
+[Dataset](#dataset) for a limit of this split.
+
+### Experiments (validation split)
 
 | Run | Val mDice | Val mIoU | Training |
 |-----|----------:|---------:|----------|
@@ -18,8 +36,8 @@ inputs. Next: a single final score on the test split.
 | baseline (U-Net from scratch) | 0.811 | 0.719 | 50 epochs, 19 min |
 | zoom (baseline + random zoom up to 2×) | 0.676 | 0.558 | 50 epochs, 20 min |
 
-All runs except resnet34_352 use 256×256 inputs. These are validation scores, and the best epoch was picked on the same images,
-so they are slightly optimistic. The test split has not been used yet.
+All runs except resnet34_352 use 256×256 inputs. The best epoch of each run was
+picked on the same images, so these scores can be slightly optimistic.
 
 ![Training curves of resnet34](outputs/resnet34/training_curves.png)
 
@@ -93,6 +111,11 @@ The split is random with a fixed seed (42). The resulting ID lists are
 committed in [`data/splits/`](data/splits/), so everyone trains and
 evaluates on exactly the same images.
 
+The dataset has no patient IDs, so the split cannot keep a patient's images
+together. A comparison of thumbnails found one test image with a nearly
+identical twin in train, and one such val image. Scores on new patients may
+therefore be somewhat lower.
+
 ## Setup
 
 Requires Python 3.12.
@@ -132,6 +155,7 @@ Run everything from the project root, with the virtual environment active.
 | `python scripts/train.py --name resnet34_scratch --model resnet34 --no-pretrained --lr 1e-4` | The same network from random weights, to measure what the pretraining brings |
 | `python scripts/train.py --name resnet34_352 --model resnet34 --lr 1e-4 --image-size 352` | The pretrained network on larger inputs (352×352 instead of 256×256) |
 | `python scripts/analyze_errors.py --name baseline` | Scores every val image, groups them by polyp size and draws the worst ones |
+| `python scripts/score_test_split.py --name resnet34_352` | The final score: runs the finished model on the test split, once |
 | `python scripts/overfit_batch.py` | Sanity check: the model must be able to memorize one batch |
 | `python scripts/measure_memory.py` | GPU memory and speed per batch size, fp32 vs bf16 |
 | `python scripts/make_splits.py` | Regenerates the split files (same result every time) |
@@ -169,6 +193,7 @@ polyp-unet/
 │   ├── make_splits.py
 │   ├── train.py
 │   ├── analyze_errors.py
+│   ├── score_test_split.py
 │   ├── overfit_batch.py
 │   └── measure_memory.py
 ├── tests/
@@ -229,4 +254,4 @@ polyp-unet/
 - [x] Comparison with a pretrained encoder
 - [x] Control: the same ResNet34 network without pretrained weights
 - [x] Experiment: larger input (352×352): small gain
-- [ ] Final evaluation on the test split
+- [x] Final evaluation on the test split: mDice 0.908, mIoU 0.853

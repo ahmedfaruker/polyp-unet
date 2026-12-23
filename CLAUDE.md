@@ -61,7 +61,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python scripts/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python scripts/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
 | `python scripts/analyze_errors.py --name NAME` | Error analysis of `checkpoints/NAME.pt` on val: scores by polyp size; `val_worst.png`, `val_median.png`, `val_scores.csv` in `outputs/NAME/` |
-| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (53 tests) |
+| `python scripts/score_test_split.py --name resnet34_352` | Final score of the finished model on the test split, with 95% intervals; `test_scores.csv` in `outputs/NAME/`. Run once |
+| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (55 tests) |
 
 ## Code map
 
@@ -129,6 +130,11 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - `scripts/analyze_errors.py`: `predict(model, loader, device)`, `score_image(pred,
   mask)` (Dice, IoU, precision, recall, true/predicted area %); `main()` runs
   on val only.
+- `scripts/score_test_split.py`: `score_split(checkpoint, split, device)` (reuses
+  `predict` and `score_image`), `bootstrap_interval(values)` (95% interval of
+  the mean), `main()` runs on test only. Kept separate from `analyze_errors.py`
+  because the jobs differ (the user's choice).
+- `tests/test_score_test_split.py`: bootstrap interval against known cases.
 - `tests/test_analyze_errors.py`: `score_image` by hand, empty prediction.
 - `tests/test_transforms.py`: shapes, binary masks, mask stays aligned with the
   image.
@@ -274,8 +280,19 @@ new to deep learning and builds it step by step, one day-plan at a time.
   favor: the mean val mDice of epochs 31-50 is 0.901 vs 0.888.
 - The large-polyp failure is not a lack of detail: the model still finds the
   prominent part and calls the flat rest background.
-- Suggested as the final model (best on val, no size group clearly worse);
-  the user has not decided yet.
+- **Chosen by the user as the final model.**
 
-Still open (README roadmap): the test-split evaluation, once the user has
-declared the model final.
+### Test-split evaluation (`resnet34_352`, done, run once by the user)
+
+- mDice 0.9083 (95% interval 0.878 to 0.933), mIoU 0.8533 (0.818 to 0.884),
+  precision 0.911, recall 0.926; 3 images with Dice < 0.5. Val: 0.9077, 0.8528.
+- By size (thirds of test): small 0.881, medium 0.919, large 0.925. The large-
+  polyp weakness of val did not show here; the low scores are mostly false
+  alarms on small and medium polyps. Groups of 33 images are small.
+- The test split is now used: no model or setting may be chosen from these
+  results. A new experiment is judged on val, and a new test score would no
+  longer be fully independent.
+- Limitation: no patient IDs, so the split is per image. Thumbnail comparison:
+  test `cju772304yw5t0818vbw8kkjf` has a near-identical twin in train
+  (`cju76lsehyia10987u54vn8rb`), val `cju7avvi51iox0817ym55y6tt` too
+  (`cju5fydrud94708507vo6oy21`). The split stays. Without the twin, test mDice is 0.9079.
