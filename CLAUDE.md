@@ -57,11 +57,11 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python src/viz.py` | Save an augmented train batch to `outputs/batch_overlay.png` |
 | `python src/model.py` | Smoke test: U-Net on a real val batch on the GPU, shapes, peak memory, param counts |
 | `python src/losses.py` | Smoke test: losses on hand-checked examples, gradient signs |
-| `python scripts/train.py --name NAME [--epochs N]` | Train (default `NUM_EPOCHS`, ~19 min): best val-mDice weights to `checkpoints/NAME.pt`, history and curves to `outputs/NAME/`; `--name try --epochs 3` is a ~1 min check |
+| `python scripts/train.py --name NAME [--epochs N] [--model unet\|resnet34] [--lr X]` | Train (default `NUM_EPOCHS`, ~19 min): best val-mDice weights to `checkpoints/NAME.pt`, history and curves to `outputs/NAME/`; `--name try --epochs 3` is a ~1 min check |
 | `python scripts/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python scripts/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
 | `python scripts/analyze_errors.py --name NAME` | Error analysis of `checkpoints/NAME.pt` on val: scores by polyp size; `val_worst.png`, `val_median.png`, `val_scores.csv` in `outputs/NAME/` |
-| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (48 tests) |
+| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (53 tests) |
 
 ## Code map
 
@@ -89,6 +89,9 @@ new to deep learning and builds it step by step, one day-plan at a time.
   tensors; computed per image, then averaged.
 - `src/model.py`: `DoubleConv`, `Down`, `Up`, `UNet(in_channels=3,
   out_channels=1, base_channels=BASE_CHANNELS)`, `count_parameters`.
+  `build_model(name, pretrained=True)`: `unet` (ours) or `resnet34`
+  (`smp.Unet`, ImageNet encoder); `load_model(checkpoint, device)` rebuilds the
+  right one from `model_name` in the checkpoint (missing = `unet`).
   `UNet.forward` uses named skips `x1..x5` (kept readable on purpose) and
   raises `ValueError` if H or W is not a multiple of 16.
 - `src/viz.py`: `denormalize`, `overlay_mask`, `save_batch_overlay`,
@@ -110,12 +113,12 @@ new to deep learning and builds it step by step, one day-plan at a time.
   `model.eval()`, same bf16 autocast, sigmoid > 0.5; returns
   `{"loss", "dice", "iou"}` as per-image means (batch means x batch size).
   `fit(model, train_loader, val_loader, loss_fn, optimizer, device,
-  num_epochs, checkpoint_path, scheduler=None, use_bf16)`: per-epoch log
+  num_epochs, checkpoint_path, scheduler=None, use_bf16, model_name)`: per-epoch log
   line (with lr), steps the scheduler on val mDice, saves
-  `{epoch, model_state, val_loss, val_dice, val_iou}` whenever val mDice
+  `{epoch, model_name, model_state, val_loss, val_dice, val_iou}` whenever val mDice
   improves, returns the history (list of dicts incl. `lr`) for plotting.
   `seed_everything(seed)`: Python, NumPy and torch (CPU + GPU) RNGs.
-- `scripts/train.py`: `--name`, `--epochs`; `seed_everything(SEED)`, Adam +
+- `scripts/train.py`: `--name`, `--epochs`, `--model`, `--lr`; `seed_everything(SEED)`, Adam +
   `ReduceLROnPlateau(mode="max")`, `fit` on a fresh UNet, writes the history
   and curves, then reloads the checkpoint into a new model and re-scores val.
 - `scripts/overfit_batch.py`: trains on one fixed batch, logs loss, Dice and mean
@@ -226,4 +229,24 @@ new to deep learning and builds it step by step, one day-plan at a time.
   If retried: zoom before the resize, a milder range, and an lr schedule that
   does not depend on val noise (e.g. cosine), for the baseline too.
 
-Still open (README roadmap): test-split evaluation, once the model is final.
+### Pretrained encoder (run `resnet34`, done)
+
+- `python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4`: 6.7 min
+  (~8 s per epoch), 24.4M params, 21.3M of them pretrained. lr chosen with
+  3-epoch tries (val mDice 0.799 at 1e-3, 0.834 at 1e-4).
+- Best epoch 32: val mDice 0.8969, mIoU 0.8396. Paired per-image gain over
+  `baseline` +0.086 (bootstrap 95% CI 0.062 to 0.112); 60 images better by more
+  than 0.02, 2 worse.
+- By size: small 0.906, medium 0.950, large 0.834 (precision 0.951, recall
+  0.800). 6 images have Dice < 0.5 (baseline 9), 5 of them large. Large polyps
+  were already at 0.844 after 3 epochs: longer training helped small and medium
+  polyps, not large ones.
+- Overfits: train loss 0.09, val loss flat at ~0.27-0.35 from epoch 15 on.
+  Val mDice stays at 0.88-0.90 from epoch 31 on: more epochs are unlikely to help.
+- Differs from `baseline` in three things: ImageNet weights, architecture, lr.
+- Next (agreed with the user, after the commit): the same network without
+  pretrained weights, lr kept at 1e-4 so that only the weights change. Needs a
+  small new flag in `scripts/train.py`.
+
+Still open (README roadmap): the no-weights control run, then the test-split
+evaluation, once the model is final.

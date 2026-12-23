@@ -167,6 +167,7 @@ def fit(
     checkpoint_path: Path,
     scheduler: torch.optim.lr_scheduler.ReduceLROnPlateau | None = None,
     use_bf16: bool = USE_BF16,
+    model_name: str = "unet",
 ) -> list[dict[str, float]]:
     """Train for num_epochs, scoring on val after each one.
 
@@ -176,6 +177,9 @@ def fit(
 
     If a scheduler is given, it is told the val mDice after every epoch and
     lowers the learning rate when that stops improving.
+
+    model_name is stored in the checkpoint, so model.load_model knows which
+    model to build before it loads the weights.
 
     Returns one dict per epoch: epoch, lr, train_loss, val_loss, val_dice,
     val_iou, seconds. Used later to plot the training curves.
@@ -199,10 +203,11 @@ def fit(
         if is_best:
             best_dice = val["dice"]
             # state_dict(): every learned tensor by name. Only the weights are
-            # saved, not the code: loading needs a UNet built the same way.
+            # saved, not the code: loading needs a model built the same way.
             torch.save(
                 {
                     "epoch": epoch,
+                    "model_name": model_name,
                     "model_state": model.state_dict(),
                     "val_loss": val["loss"],
                     "val_dice": val["dice"],

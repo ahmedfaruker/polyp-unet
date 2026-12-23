@@ -1,6 +1,8 @@
 # torch: on Windows, plain pip installs the CPU-only build; see README, Setup.
 torch>=2.5
 albumentations>=2.0
+# U-Net with a pretrained encoder (--model resnet34); also installs torchvision.
+segmentation-models-pytorch>=0.5
 # The headless build, because albumentations depends on it. Do not add
 # opencv-python as well: both install the same cv2 folder and conflict.
 opencv-python-headless>=4.9

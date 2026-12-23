@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from config import CHECKPOINTS_DIR, OUTPUTS_DIR, ROOT, USE_BF16
 from dataset import get_dataloader
 from metrics import dice_score, iou_score
-from model import UNet
+from model import load_model
 from viz import save_error_grid
 
 N_SHOWN = 12  # images per picture
@@ -90,8 +90,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     checkpoint = torch.load(checkpoint_path, map_location=device)
-    model = UNet().to(device)
-    model.load_state_dict(checkpoint["model_state"])
+    model = load_model(checkpoint, device)
 
     loader = get_dataloader("val")
     images, masks, preds = predict(model, loader, device)

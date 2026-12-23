@@ -1,7 +1,8 @@
-"""Train the U-Net on Kvasir-SEG and keep the best epoch by val mDice.
+"""Train a U-Net on Kvasir-SEG and keep the best epoch by val mDice.
 
 Run: python scripts/train.py --name baseline        (NUM_EPOCHS from config.py)
      python scripts/train.py --name try --epochs 3  (a quick try)
+     python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4
 
 Writes checkpoints/<name>.pt, outputs/<name>/history.json and
 outputs/<name>/training_curves.png.
@@ -31,18 +32,22 @@ from config import (
 )
 from dataset import get_dataloader
 from losses import BCEDiceLoss
-from model import UNet
+from model import MODEL_NAMES, build_model, load_model
 from training import evaluate, fit, seed_everything
 from viz import plot_history
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train the U-Net on Kvasir-SEG.")
+    parser = argparse.ArgumentParser(description="Train a U-Net on Kvasir-SEG.")
     # Required, so that a quick try can never overwrite a real run by accident.
     parser.add_argument("--name", required=True,
                         help="name of this run, e.g. baseline; same name = overwrite")
     parser.add_argument("--epochs", type=int, default=NUM_EPOCHS,
                         help=f"number of epochs (default: {NUM_EPOCHS} from config.py)")
+    parser.add_argument("--model", choices=MODEL_NAMES, default="unet",
+                        help="unet: from scratch (default); resnet34: pretrained encoder")
+    parser.add_argument("--lr", type=float, default=LEARNING_RATE,
+                        help=f"starting learning rate (default: {LEARNING_RATE} from config.py)")
     args = parser.parse_args()
 
     seed_everything(SEED)
@@ -51,21 +56,21 @@ def main() -> None:
     val_loader = get_dataloader("val")
     checkpoint_path = CHECKPOINTS_DIR / f"{args.name}.pt"
     run_dir = OUTPUTS_DIR / args.name
-    print(f"run: {args.name} | device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
+    print(f"run: {args.name} | model: {args.model} | device: {device} | bf16: {USE_BF16 and device.type == 'cuda'} | "
           f"train {len(train_loader.dataset)}, val {len(val_loader.dataset)} images | "
           f"{args.epochs} epochs | seed {SEED}")
 
-    model = UNet().to(device)
+    model = build_model(args.model).to(device)
     loss_fn = BCEDiceLoss()
     # Adam gets the list of parameters it is allowed to change.
-    optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     # mode="max": a higher val mDice is better (for a loss it would be "min").
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, mode="max", factor=LR_FACTOR, patience=LR_PATIENCE, min_lr=MIN_LR
     )
 
     history = fit(model, train_loader, val_loader, loss_fn, optimizer, device,
-                  args.epochs, checkpoint_path, scheduler)
+                  args.epochs, checkpoint_path, scheduler, model_name=args.model)
 
     # Keep the numbers (to re-plot or compare runs later) and the picture.
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -81,8 +86,7 @@ def main() -> None:
 
     # Check the saved file: load it into a brand-new model and score val again.
     checkpoint = torch.load(checkpoint_path, map_location=device)
-    reloaded = UNet().to(device)
-    reloaded.load_state_dict(checkpoint["model_state"])
+    reloaded = load_model(checkpoint, device)
     scores = evaluate(reloaded, val_loader, loss_fn, device)
     print(f"reloaded {checkpoint_path.relative_to(ROOT)} (epoch {checkpoint['epoch']}): "
           f"val mDice {scores['dice']:.4f} (should match the best epoch)")

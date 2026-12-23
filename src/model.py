@@ -1,4 +1,4 @@
-"""U-Net for binary polyp segmentation, written from scratch."""
+"""U-Net for binary polyp segmentation, written from scratch, and a pretrained variant."""
 
 import torch
 from torch import nn
@@ -130,6 +130,43 @@ class UNet(nn.Module):
         x = self.up4(x, x1)    # (B, c,  H,   W)
 
         return self.outc(x)    # (B, out_channels, H, W)
+
+
+MODEL_NAMES = ("unet", "resnet34")
+
+
+def build_model(name: str, pretrained: bool = True) -> nn.Module:
+    """Create a model by name. Both take (B, 3, H, W) and return logits (B, 1, H, W).
+
+    "unet":     our U-Net from scratch; every weight starts random.
+    "resnet34": a U-Net whose downsampling half (the encoder) is a ResNet34
+                that already learned to classify 1.2 million ImageNet photos.
+                Its upsampling half (the decoder) still starts random.
+
+    pretrained=False skips the ImageNet weights. Use it when a checkpoint is
+    loaded right after, which overwrites every weight anyway.
+    """
+    if name == "unet":
+        return UNet()
+    if name == "resnet34":
+        # Imported here: slow to import, and only this model needs it.
+        import segmentation_models_pytorch as smp
+
+        return smp.Unet(
+            encoder_name="resnet34",
+            encoder_weights="imagenet" if pretrained else None,
+            in_channels=3,
+            classes=1,  # one logit per pixel, no sigmoid, like our UNet
+        )
+    raise ValueError(f"Unknown model {name!r}, expected one of {MODEL_NAMES}")
+
+
+def load_model(checkpoint: dict, device: torch.device) -> nn.Module:
+    """Rebuild the model a training checkpoint was saved from, with its weights."""
+    # Checkpoints from before the second model existed have no "model_name".
+    model = build_model(checkpoint.get("model_name", "unet"), pretrained=False)
+    model.load_state_dict(checkpoint["model_state"])
+    return model.to(device)
 
 
 def count_parameters(model: nn.Module) -> int:

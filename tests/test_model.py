@@ -7,7 +7,7 @@ only narrower, so they run fast on the CPU.
 import pytest
 import torch
 
-from model import UNet, count_parameters
+from model import MODEL_NAMES, UNet, build_model, count_parameters, load_model
 
 TINY = 8  # base_channels for fast tests
 
@@ -48,3 +48,35 @@ def test_every_layer_gets_a_gradient():
     model(torch.randn(2, 3, 64, 64)).mean().backward()
     missing = [name for name, p in model.named_parameters() if p.grad is None]
     assert missing == []
+
+
+# --- Choosing a model by name -------------------------------------------------
+# pretrained=False everywhere: the tests must not download anything.
+
+@pytest.mark.parametrize("name", MODEL_NAMES)
+def test_every_model_returns_one_logit_per_pixel(name):
+    torch.manual_seed(0)
+    model = build_model(name, pretrained=False).eval()
+    with torch.no_grad():
+        logits = model(torch.randn(1, 3, 64, 64))
+    assert logits.shape == (1, 1, 64, 64)
+    assert logits.min() < 0 or logits.max() > 1  # logits, not probabilities
+
+
+def test_unknown_model_name_raises():
+    with pytest.raises(ValueError, match="Unknown model"):
+        build_model("resnet999")
+
+
+def test_load_model_rebuilds_the_saved_model():
+    model = build_model("resnet34", pretrained=False).eval()
+    checkpoint = {"model_name": "resnet34", "model_state": model.state_dict()}
+    loaded = load_model(checkpoint, torch.device("cpu")).eval()
+    x = torch.randn(1, 3, 64, 64)
+    with torch.no_grad():
+        assert torch.equal(model(x), loaded(x))
+
+
+def test_old_checkpoints_without_a_name_are_unets():
+    checkpoint = {"model_state": build_model("unet").state_dict()}
+    assert isinstance(load_model(checkpoint, torch.device("cpu")), UNet)

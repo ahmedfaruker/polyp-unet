@@ -3,21 +3,42 @@
 Polyp segmentation in colonoscopy images with a U-Net, trained on the
 [Kvasir-SEG](https://datasets.simula.no/kvasir-seg/) dataset.
 
-**Status:** the first full training run (the baseline) is done and its errors
-are analyzed. Next: experiments to improve it, then a single final score on
-the test split.
+**Status:** a U-Net written from scratch (the baseline) and a U-Net with a
+pretrained ResNet34 encoder are trained and compared on the validation split.
+Next: the same ResNet34 network without pretrained weights, then a single
+final score on the test split.
 
 ## Results
 
 | Run | Val mDice | Val mIoU | Training |
 |-----|----------:|---------:|----------|
-| **baseline** (U-Net from scratch) | **0.811** | **0.719** | 50 epochs, 19 min on an RTX 3060 Laptop |
+| **resnet34** (U-Net with an ImageNet-pretrained ResNet34 encoder) | **0.897** | **0.840** | 50 epochs, 7 min on an RTX 3060 Laptop |
+| baseline (U-Net from scratch) | 0.811 | 0.719 | 50 epochs, 19 min |
 | zoom (baseline + random zoom up to 2×) | 0.676 | 0.558 | 50 epochs, 20 min |
 
 These are validation scores, and the best epoch was picked on the same images,
 so they are slightly optimistic. The test split has not been used yet.
 
-![Training curves of the baseline](outputs/baseline/training_curves.png)
+![Training curves of resnet34](outputs/resnet34/training_curves.png)
+
+**Pretrained encoder.** mDice by polyp size, on the same 100 validation images:
+
+| Polyp size (% of image) | Images | baseline | resnet34 | resnet34 recall |
+|-------------------------|-------:|---------:|---------:|----------------:|
+| small (0.7–10.0%)   | 33 | 0.806 | 0.906 | 0.944 |
+| medium (10.1–21.8%) | 34 | 0.885 | 0.950 | 0.946 |
+| large (22.4–71.7%)  | 33 | 0.738 | 0.834 | 0.800 |
+
+It is better in every group. Large polyps remain the weak spot: 5 of the 6
+images with Dice below 0.5 are large polyps of which only a part is found.
+The two runs differ in the pretrained weights, the architecture and the
+learning rate (1e-4 instead of 1e-3), so the gain cannot be credited to the
+weights alone yet.
+
+![The 12 worst validation images of resnet34](outputs/resnet34/val_worst.png)
+
+*The 12 worst validation images. Green: found, blue: missed, yellow: false
+alarm. [Typical predictions](outputs/resnet34/val_median.png) look much better.*
 
 **Where the baseline fails.** Large polyps are the main weakness: the model
 finds a part of them and calls the rest background (high precision, low
@@ -29,10 +50,9 @@ recall).
 | medium (10.1–21.8%) | 34 | 0.885 | 0.901 | 0.884 |
 | large (22.4–71.7%)  | 33 | 0.738 | 0.973 | 0.650 |
 
-![The 12 worst validation images](outputs/baseline/val_worst.png)
-
-*The 12 worst validation images. Green: found, blue: missed, yellow: false
-alarm. [Typical predictions](outputs/baseline/val_median.png) look much better.*
+See its [training curves](outputs/baseline/training_curves.png),
+[worst](outputs/baseline/val_worst.png) and
+[typical](outputs/baseline/val_median.png) predictions.
 
 **Zoom experiment (not adopted).** Random zoom up to 2× was meant to show the
 model more large polyps. It made every size group worse. The model underfits:
@@ -66,7 +86,7 @@ python -m venv .venv
 # Linux/macOS:          source .venv/bin/activate
 # Windows with an NVIDIA GPU: install the CUDA build of PyTorch first
 # (plain pip would install the CPU-only one):
-#   pip install torch --index-url https://download.pytorch.org/whl/cu126
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 pip install -r requirements.txt
 ```
 
@@ -91,6 +111,7 @@ Run everything from the project root, with the virtual environment active.
 |---------|--------------|
 | `python scripts/train.py --name baseline` | Trains for 50 epochs and keeps the best one by val mDice in `checkpoints/baseline.pt`; history and curves go to `outputs/baseline/` |
 | `python scripts/train.py --name try --epochs 3` | A quick try, about 1 minute |
+| `python scripts/train.py --name resnet34 --model resnet34 --lr 1e-4` | Trains a U-Net with a ResNet34 encoder pretrained on ImageNet (downloads the weights the first time) |
 | `python scripts/analyze_errors.py --name baseline` | Scores every val image, groups them by polyp size and draws the worst ones |
 | `python scripts/overfit_batch.py` | Sanity check: the model must be able to memorize one batch |
 | `python scripts/measure_memory.py` | GPU memory and speed per batch size, fp32 vs bf16 |
@@ -122,7 +143,7 @@ polyp-unet/
 │   ├── dataset.py        # PyTorch Dataset and DataLoader
 │   ├── metrics.py        # Dice and IoU
 │   ├── losses.py         # soft Dice and BCE + Dice
-│   ├── model.py          # U-Net, written from scratch
+│   ├── model.py          # U-Net from scratch; choice of model by name
 │   ├── training.py       # training step, epoch, evaluation, full loop
 │   └── viz.py            # mask overlays, error maps, training curves
 ├── scripts/              # programs to run
@@ -186,5 +207,6 @@ polyp-unet/
 - [x] Training loop (BCE + Dice loss) and baseline run
 - [x] Error analysis on the validation split
 - [x] Experiment: stronger zoom augmentation (did not help)
-- [ ] Comparison with a pretrained encoder
+- [x] Comparison with a pretrained encoder
+- [ ] Control: the same ResNet34 network without pretrained weights
 - [ ] Final evaluation on the test split
