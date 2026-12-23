@@ -94,7 +94,9 @@ def train_one_epoch(
     """
     total_loss = 0.0
     # tqdm wraps the loader and draws a progress bar while we iterate over it.
-    progress = tqdm(loader, desc="train", unit="batch", leave=False)
+    # dynamic_ncols: follow the terminal width, so a resized window does not
+    # break the bar into many lines.
+    progress = tqdm(loader, desc="train", unit="batch", leave=False, dynamic_ncols=True)
     for images, masks in progress:
         # non_blocking: with pin_memory=True (set in get_dataloader), the copy
         # to the GPU can overlap with work the GPU is still doing.
@@ -130,7 +132,7 @@ def evaluate(
 
     totals = {"loss": 0.0, "dice": 0.0, "iou": 0.0}
     n_images = 0
-    for images, masks in tqdm(loader, desc="eval", unit="batch", leave=False):
+    for images, masks in tqdm(loader, desc="eval", unit="batch", leave=False, dynamic_ncols=True):
         images = images.to(device, non_blocking=True)
         masks = masks.to(device, non_blocking=True)
 

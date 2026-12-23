@@ -11,7 +11,8 @@ the test split.
 
 | Run | Val mDice | Val mIoU | Training |
 |-----|----------:|---------:|----------|
-| baseline (U-Net from scratch) | 0.811 | 0.719 | 50 epochs, 19 min on an RTX 3060 Laptop |
+| **baseline** (U-Net from scratch) | **0.811** | **0.719** | 50 epochs, 19 min on an RTX 3060 Laptop |
+| zoom (baseline + random zoom up to 2×) | 0.676 | 0.558 | 50 epochs, 20 min |
 
 These are validation scores, and the best epoch was picked on the same images,
 so they are slightly optimistic. The test split has not been used yet.
@@ -32,6 +33,13 @@ recall).
 
 *The 12 worst validation images. Green: found, blue: missed, yellow: false
 alarm. [Typical predictions](outputs/baseline/val_median.png) look much better.*
+
+**Zoom experiment (not adopted).** Random zoom up to 2× was meant to show the
+model more large polyps. It made every size group worse. The model underfits:
+it scores 0.68 even on its own training images (baseline: 0.86). The harder
+images slowed learning down, and the scheduler then cut the learning rate
+twice by epoch 25. So this shows that the zoom does not help within this
+50-epoch setup, not that zooming is useless in general.
 
 ## Dataset
 
@@ -177,6 +185,6 @@ polyp-unet/
 - [x] U-Net model with unit tests
 - [x] Training loop (BCE + Dice loss) and baseline run
 - [x] Error analysis on the validation split
-- [ ] Experiment: stronger zoom augmentation, aimed at the large polyps
+- [x] Experiment: stronger zoom augmentation (did not help)
 - [ ] Comparison with a pretrained encoder
 - [ ] Final evaluation on the test split

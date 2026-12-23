@@ -61,7 +61,7 @@ new to deep learning and builds it step by step, one day-plan at a time.
 | `python scripts/overfit_batch.py` | Sanity check: memorize one train batch (300 steps, lr 1e-3, ~60 s with bf16); must print PASS |
 | `python scripts/measure_memory.py` | Training-step GPU memory and speed: fp32 vs bf16, batch 8 and 16 (~2.5 min) |
 | `python scripts/analyze_errors.py --name NAME` | Error analysis of `checkpoints/NAME.pt` on val: scores by polyp size; `val_worst.png`, `val_median.png`, `val_scores.csv` in `outputs/NAME/` |
-| `python -m pytest -v` | Metric, model, loss, training and error-analysis tests (46 tests) |
+| `python -m pytest -v` | Metric, model, loss, training, transform and error-analysis tests (48 tests) |
 
 ## Code map
 
@@ -127,6 +127,8 @@ new to deep learning and builds it step by step, one day-plan at a time.
   mask)` (Dice, IoU, precision, recall, true/predicted area %); `main()` runs
   on val only.
 - `tests/test_analyze_errors.py`: `score_image` by hand, empty prediction.
+- `tests/test_transforms.py`: shapes, binary masks, mask stays aligned with the
+  image.
 - `tests/test_metrics.py`: hand-computed examples, edge cases, batch averaging.
 - `tests/test_losses.py`: hand-computed values (logits 0 -> 0.4 Dice loss,
   ln 2 BCE), edge cases, per-image mean, gradient signs.
@@ -209,6 +211,19 @@ new to deep learning and builds it step by step, one day-plan at a time.
 - Glare is not a main cause of false alarms (5% of false-alarm pixels are very
   bright, 3.5% of correct background). False alarms are mostly rounded folds.
 - Only 21% of train polyps are this large. Candidate fixes: stronger zoom
-  augmentation (scale is only 0.9-1.1 now), then a pretrained encoder.
+  augmentation (tried, failed, see below), then a pretrained encoder.
+
+### Zoom experiment (run `zoom`, done, reverted)
+
+- Only change from `baseline`: Affine `scale` (0.9, 1.1) -> (0.9, 2.0) with
+  `keep_ratio=True`. Result: val mDice 0.6758 (best epoch 50, still rising);
+  small 0.612, medium 0.781, large 0.632 with recall 0.538. Worse everywhere.
+- Underfitting, not overfitting: un-augmented train mDice 0.677 (baseline
+  0.863). The harder task learned slowly, and `ReduceLROnPlateau` on the noisy
+  val mDice halved the lr at epochs 18 and 25 (baseline: 42). So the comparison
+  mixes zoom with a much lower lr.
+- Design flaw: the zoom came after `Resize(256)`, so zoomed images were blurry.
+  If retried: zoom before the resize, a milder range, and an lr schedule that
+  does not depend on val noise (e.g. cosine), for the baseline too.
 
 Still open (README roadmap): test-split evaluation, once the model is final.
